@@ -7378,3 +7378,219 @@ html[data-theme='dark'] .skill-chip-gap:hover {
 .mi-clone-item__name { font-size: 13px; font-weight: 600; }
 .mi-clone-item__meta { font-size: 11px; color: var(--fg-subtle); margin-top: 1px; }
 
+
+
+/* ============================================================
+   模型管理（设置 → AI / LLM 配置）
+   2026-11-30：单条模型配置 → 可切换的模型列表。
+   布局照参考设计（列表 + 添加/编辑弹窗），但配色全用本项目主题变量，
+   避免把外部设计稿的写死色值带进来（深色主题下会直接失效）。
+   ============================================================ */
+
+.model-mgr-tip {
+  margin: 4px 0 14px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--fg-muted);
+}
+
+/* 表格：去掉 antd 默认的外描边与表头底色，融入设置卡片 */
+.model-mgr-table .ant-table {
+  background: transparent;
+}
+.model-mgr-table .ant-table-thead > tr > th {
+  background: transparent;
+  border-bottom: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.model-mgr-table .ant-table-tbody > tr > td {
+  border-bottom: 1px solid var(--border);
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.model-mgr-table .ant-table-tbody > tr:last-child > td {
+  border-bottom: none;
+}
+
+.model-mgr-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.model-mgr-cell__name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.model-mgr-cell__label {
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-mgr-cell__sub {
+  font-size: 12px;
+  color: var(--fg-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-mgr-badge {
+  margin-inline-end: 0;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 6px;
+  flex: none;
+}
+.model-mgr-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #16a34a;
+}
+.model-mgr-dim {
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+
+/* ---------- 添加 / 编辑模型弹窗 ---------- */
+.mp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 4px;
+}
+.mp-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+/* 开关类控件（支持图片输入）在纵向 flex 里会被拉伸成整行宽 —— 显式收回自身宽度 */
+.mp-row > .ant-switch,
+.mp-row > .ant-checkbox-wrapper {
+  align-self: flex-start;
+}
+.mp-grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.mp-hint {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fg-subtle);
+}
+.mp-hint code {
+  font-size: 11.5px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(100, 116, 139, 0.12);
+}
+
+/* 服务商选择：两列卡片，点一下即带入端点与默认模型 */
+.mp-provider-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding-top: 4px;
+}
+.mp-provider-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-start;
+  padding: 11px 14px;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card-bg);
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+.mp-provider-card:hover {
+  border-color: var(--brand);
+  box-shadow: var(--shadow-xs);
+}
+.mp-provider-card:active {
+  transform: translateY(1px);
+}
+.mp-provider-card__name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.mp-provider-card__host {
+  font-size: 11.5px;
+  color: var(--fg-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+/* ============================================================
+   工作台 · 岗位进度卡内的「当前 AI 模型」切换行
+   位置：进度统计正下方。目的 —— 采集/投递途中某个模型限流或额度用完时就地换一个，
+   不必跳去设置页；数据与设置页共用 config.modelProfiles，切换即全局生效。
+   ============================================================ */
+.wb-model-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin: 2px 0 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  min-width: 0;
+}
+
+.wb-model-row__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+/* 左栏只有 ~365px：给下拉设上限，模型名长了就省略号，保证右侧「管理」永远在同一行 */
+.wb-model-row__select {
+  min-width: 108px;
+  max-width: 220px;
+  flex: 1 1 128px;
+}
+
+/* 「当前模型缺 Key」提示图标：左栏窄，用图标 + Tooltip 代替 Tag，避免挤掉右侧「管理」 */
+.wb-model-row__warn {
+  flex: none;
+  color: #fa8c16;
+  font-size: 13px;
+  cursor: help;
+}
+
+/* 模型下拉的选项行：名称 + 「缺 Key」小标（下拉项专用，选择框里只显示名称） */
+.wb-model-opt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.wb-model-opt__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-model-opt__tag {
+  flex: none;
+  margin: 0;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 6px;
+}

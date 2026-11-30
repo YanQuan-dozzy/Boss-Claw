@@ -13,6 +13,7 @@ import {
   CheckOutlined, ReloadOutlined, EyeOutlined, SearchOutlined,
   StopOutlined, UndoOutlined, ThunderboltOutlined,
   PauseOutlined, CaretRightOutlined, InfoCircleOutlined, DeleteOutlined,
+  RobotOutlined, ExclamationCircleOutlined,
 } from '@ant-design/icons';
 import { useDataStore } from '@/store/useDataStore';
 import { useRuntimeLogsStore, type LogLevel } from '@/store/useRuntimeLogsStore';
@@ -266,6 +267,12 @@ export default function Workbench() {
   const upsertTaskRun = useDataStore((s) => s.upsertTaskRun);
   const updateTaskRun = useDataStore((s) => s.updateTaskRun);
   const config = useSettingsStore((s) => s.config);
+  const activateProfile = useSettingsStore((s) => s.activateProfile);
+  // 「管理模型」直达设置页的 AI 分区（模型列表在那里增删改）
+  const setSettingsTab = useAppStore((s) => s.setSettingsTab);
+  /** 当前激活的模型条目（模型下拉的 value；命中失败时回落到第一条，与设置页同口径） */
+  const activeModelProfile =
+    config.modelProfiles.find((p) => p.id === config.activeProfileId) || config.modelProfiles[0] || null;
   const autoAssist = useAppStore((s) => s.autoAssist);
   const setAutoAssist = useAppStore((s) => s.setAutoAssist);
   const browserLoginRequest = useAppStore((s) => s.browserLoginRequest);
@@ -2905,6 +2912,61 @@ export default function Workbench() {
               <span className="wb-stat-num">{statFailed}</span>
               <span className="wb-stat-label">失败</span>
             </div>
+          </div>
+
+          {/* 当前 AI 模型：岗位评分 / 打招呼语 / 职业画像都按它生成。
+              放在进度统计正下方 —— 采集途中某个模型限流或额度用完时，就地换一个继续，
+              不必跳去设置页。与设置页共用同一份 config.modelProfiles，切换即写 store、全应用立即生效。 */}
+          <div className="wb-model-row">
+            <span className="wb-model-row__label">
+              <RobotOutlined /> AI 模型
+            </span>
+            <Select
+              size="small"
+              className="wb-model-row__select"
+              popupMatchSelectWidth={false}
+              value={activeModelProfile?.id}
+              placeholder="未配置模型，点右侧「管理模型」添加"
+              onChange={(id) => {
+                if (!activateProfile(String(id))) return;
+                const p = config.modelProfiles.find((x) => x.id === id);
+                message.success(`已切换为「${p?.name || id}」，之后的 AI 调用立即生效`);
+              }}
+              options={config.modelProfiles.map((p) => ({ value: p.id, label: p.name }))}
+              // 「缺 API Key」只在下拉项里标出来：写进 label 会让选中后的输入框也带着这串后缀，
+              // 与右侧的橙色标签重复（切换后一行里出现两遍同一句提示）。
+              optionRender={(opt) => {
+                const p = config.modelProfiles.find((x) => x.id === opt.value);
+                const missing = !String(p?.apiKey || '').trim();
+                return (
+                  <div className="wb-model-opt">
+                    <span className="wb-model-opt__name">{opt.label}</span>
+                    {missing && (
+                      <Tag color="orange" bordered={false} className="wb-model-opt__tag">
+                        缺 Key
+                      </Tag>
+                    )}
+                  </div>
+                );
+              }}
+            />
+            {activeModelProfile && !String(activeModelProfile.apiKey || '').trim() && (
+              // 左栏很窄，橙色 Tag 会把「管理」挤出卡片；这里用带提示的图标，宽度可控
+              <Tooltip title="当前模型未填 API Key：AI 评分与打招呼语会回退到本地规则。点右侧「管理」补上即可。">
+                <ExclamationCircleOutlined className="wb-model-row__warn" />
+              </Tooltip>
+            )}
+            <Button
+              size="small"
+              type="link"
+              style={{ padding: 0, marginLeft: 'auto' }}
+              onClick={() => {
+                setSettingsTab('llm');
+                setRoute('settings');
+              }}
+            >
+              管理
+            </Button>
           </div>
 
           {/* 无关键字采集（随机岗位推荐）前置提醒：岗位完全由平台按账号内的求职意向推荐，

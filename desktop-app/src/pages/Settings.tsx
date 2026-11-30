@@ -12,7 +12,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import {
   Alert,
-  AutoComplete,
   Button,
   Checkbox,
   Input,
@@ -24,6 +23,7 @@ import {
   Slider,
   Space,
   Switch,
+  Table,
   Tabs,
   Tag,
   Tooltip,
@@ -109,30 +109,16 @@ import {
   type JobPlatform,
 } from '@/lib/bossclaw/platforms';
 import type { LLMProvider } from '@/store/useSettingsStore';
-import type { PendingItem } from '@/lib/bossclaw/types';
+import type { ModelProfile, PendingItem } from '@/lib/bossclaw/types';
+import { modelFromProfile, hostOf } from '@/lib/bossclaw/modelProfiles';
+import ModelProfileModal from '@/components/ModelProfileModal';
 import {
-  resolveThinkingProfile,
-  isThinkingActive,
-  thinkingEffortLabel,
-} from '@/lib/bossclaw/thinkingCapability';
-import {
-  getCachedCapability,
   listGatewayModels,
   probeModelCapabilities,
   invalidateCapabilitiesCache,
   type CapabilityProbeResult,
 } from '@/lib/bossclaw/capabilitiesStore';
-import {
-  CONTEXT_USAGE_LABELS,
-  CONTEXT_WINDOW_MIN,
-  CONTEXT_WINDOW_MAX,
-  CONTEXT_WINDOW_PRESETS,
-  DEFAULT_CONTEXT_WINDOW,
-  resolveContextWindow,
-  resolveContextBudget,
-  formatTokenCount,
-  type ContextUsage,
-} from '@/lib/bossclaw/contextBudget';
+import { formatTokenCount } from '@/lib/bossclaw/contextBudget';
 
 const { Paragraph, Text } = Typography;
 
@@ -194,7 +180,14 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
   useEffect(() => {
     visibleRef.current = isVisible;
   }, [isVisible]);
-  const { config, setConfig, setModel, applyProviderDefaults, isLLMConfigured } = useSettingsStore();
+  const {
+    config,
+    setConfig,
+    isLLMConfigured,
+    activateProfile,
+    updateProfile,
+    removeProfile,
+  } = useSettingsStore();
   const theme = useAppStore((s) => s.theme);
   const setTheme = useAppStore((s) => s.setTheme);
   const setRoute = useAppStore((s) => s.setRoute);
@@ -203,8 +196,6 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
   const setSettingsTab = useAppStore((s) => s.setSettingsTab);
   const requestBrowserLogin = useAppStore((s) => s.requestBrowserLogin);
 
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [aiCacheStats, setAiCacheStats] = useState<ReturnType<typeof getAICacheStats> | null>(null);
   const [llmUsage, setLlmUsage] = useState<ReturnType<typeof getLLMUsageStats> | null>(null);
   // AI 技能（skills 层）启用状态：初始用内置定义，加载 SKILL.md 后刷新
@@ -574,27 +565,6 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
     }
   };
 
-  const testConnection = async () => {
-    if (!isLLMConfigured()) {
-      message.warning('请先填写 Base URL / API Key / 模型名');
-      return;
-    }
-    setTesting(true);
-    setTestResult(null);
-    try {
-      const r = await callModel([{ role: 'user', content: 'ping' }], config.model, { jsonMode: false, maxTokens: 128, temperature: 0 });
-      const msg = typeof r === 'string' ? r.slice(0, 60) : JSON.stringify(r).slice(0, 60);
-      setTestResult({ ok: true, msg });
-      message.success('LLM 连接成功！');
-    } catch (e: any) {
-      const msg = e?.message || String(e);
-      setTestResult({ ok: false, msg });
-      message.error('连接失败：' + msg);
-    } finally {
-      setTesting(false);
-    }
-  };
-
   // ===== 网关能力动态探测（modelCapabilities.ts / capabilitiesStore.ts）=====
   // 本地网关 / 自定义 OpenAI 兼容端点：思考开关、上下文窗口、文本/图像/工具能力无法离线猜测，
   // 拉一次 GET {baseUrl}/models 拿网关声明。探测结果持久化到 localStorage（跨重启有效），
@@ -829,63 +799,74 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
 
   const llmReady = isLLMConfigured();
 
-  // ===== 模型名称下拉选项（预设 ∪ 网关探测列表）=====
-  // 自定义 / 本地网关端点的预设列表为空（PROVIDER_DEFAULTS.custom.models = []），
-  // 动态探测（/v1/models）已拿到网关全部模型 id —— 合并进下拉，让用户可点选而非只能手输。
-  // 探测未完成 / 失败时只剩预设列表（退化为现状）。去重保持顺序：预设在前，探测结果在后。
-  const modelOptions = [
-    ...(PROVIDER_DEFAULTS[config.model.provider as LLMProvider]?.models || []),
-    ...gatewayModels,
-    ...(probeResult?.ok ? probeResult.models : []),
-  ].filter((v, i, arr) => arr.indexOf(v) === i);
+  // ===== 模型管理（多套已保存配置，2026-11-30 改造）=====
+  // 列表数据 = config.modelProfiles；config.model 恒为「激活条目」的快照，同步逻辑全在 store，
+  // 本页不重复维护两份（否则切换 / 编辑时两处会分叉，症状是列表显示 A、请求打 B）。
+  const [modelModalOpen, setModelModalOpen] = useState(false);
+  const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
+  const [testingProfileId, setTestingProfileId] = useState<string | null>(null);
 
-  // ===== 思考强度（唯一判据见 lib/bossclaw/thinkingCapability.ts）=====
-  // 能力只由「服务商 + 模型名」决定：未验证支持的模型恒为关闭，且请求侧也不会发任何思考参数
-  // —— 即使 localStorage 里残留 enabled:true，UI 与实际请求都按关闭处理（开关不可用）。
-  // 自定义 / 本地网关端点：优先用 /v1/models 动态探测的能力（probeResult / 缓存），
-  // 探测未完成或失败时回落到静态前缀判定。
-  const discoveredCapability = probeResult?.ok && probeResult.capability
-    ? { reasoning: probeResult.capability.reasoning, reasoningLevels: probeResult.capability.reasoningLevels }
-    : getCachedCapability(config.model.baseUrl, config.model.model);
-  const thinkingProfile = resolveThinkingProfile(
-    config.model.provider,
-    config.model.model,
-    config.model.baseUrl,
-    discoveredCapability || undefined,
-  );
-  const thinkingSupported = thinkingProfile.mode !== 'unsupported';
-  const thinkingOn = isThinkingActive(thinkingProfile, config.model.thinking);
-  // always-on（glm-5.3 / GPT-6 Astra）思考由服务侧固定开启，开关锁死在「开」且不可点
-  const thinkingLocked = thinkingProfile.mode === 'always-on';
-  const thinkingEffort = String(config.model.thinking?.effort || thinkingProfile.defaultEffort || '');
-  const thinkingCanAdjustEffort = thinkingOn && thinkingProfile.efforts.length > 0;
-  const setThinking = (patch: { enabled?: boolean; effort?: string }) =>
-    setModel({ thinking: { ...config.model.thinking, ...patch } });
+  /** 当前激活条目（列表标题展示「使用中：xxx」用；命中失败时回落到第一条，与 store 同口径） */
+  const activeProfile =
+    config.modelProfiles.find((p) => p.id === config.activeProfileId) || config.modelProfiles[0] || null;
 
-  // ===== 上下文预算（唯一口径见 lib/bossclaw/contextBudget.ts）=====
-  // 决定「每次 AI 调用能投喂多少上下文」（简历原文 / 岗位描述 / 职业画像 / 补充材料的裁剪预算）。
-  // 旧实现是一堆散落各处的硬编码字数上限（简历固定 6000 字等）：配 1M 窗口的模型只吃到 6000 字简历，
-  // 而 16K 窗口的模型仍可能被长 JD 顶穿。现在改为「按用户声明的窗口大小 × 用量档位」统一计算。
-  // 读**实际生效值**（经权威口径 clamp）：旧配置里低于下限的窗口会被抬到 CONTEXT_WINDOW_MIN，
-  // 界面必须显示生效值，否则用户看到的数字与实际投喂量对不上。
-  const ctxWindow = resolveContextWindow(config.model);
-  const ctxUsage: ContextUsage = config.model.contextUsage === 'compact' ? 'compact' : 'full';
-  const ctxBudget = resolveContextBudget(config.model);
-  const ctxIsPreset = CONTEXT_WINDOW_PRESETS.some((p) => p.value === ctxWindow);
-  // 自定义态：用户显式点了「自定义」，或持久化里的值本就不落在任何预设档上
-  const [ctxCustom, setCtxCustom] = useState(!ctxIsPreset);
-  const ctxCustomMode = ctxCustom || !ctxIsPreset;
-  const setContextWindowValue = (v: number) => {
-    setModel({ contextWindow: v });
-    setTestResult(null);
+  const openAddModel = () => {
+    setEditingProfileId(null);
+    setModelModalOpen(true);
   };
-  const setContextUsage = (v: ContextUsage) => {
-    setModel({ contextUsage: v });
-    setTestResult(null);
-    // 档位已纳入 AI 缓存 key（见 llm.ts::cachedCallModel），旧档位结果不会复用，无需手动清缓存
-    message.success(
-      `上下文用量已切换为「${CONTEXT_USAGE_LABELS[v]}」，AI 结果将按新口径重新生成（不会复用旧档位缓存）`,
-    );
+  const openEditModel = (id: string) => {
+    setEditingProfileId(id);
+    setModelModalOpen(true);
+  };
+
+  const onActivateModel = (id: string) => {
+    if (id === config.activeProfileId) return;
+    if (activateProfile(id)) {
+      message.success('已切换当前模型，之后的 AI 调用立即使用它');
+    }
+  };
+
+  // 行内「测试连接」：直接验该条目的地址 + Key，**不改变当前激活模型**（老实现必须先覆盖唯一配置才能测）
+  const onTestProfile = async (p: ModelProfile) => {
+    if (!p.baseUrl.trim() || !p.model.trim() || !p.apiKey.trim()) {
+      message.warning('该模型的地址 / 模型 ID / API Key 未填全，无法测试');
+      return;
+    }
+    setTestingProfileId(p.id);
+    try {
+      await callModel([{ role: 'user', content: 'ping' }], modelFromProfile(p), {
+        jsonMode: false,
+        maxTokens: 64,
+        temperature: 0,
+      });
+      updateProfile(p.id, { lastTestedAt: Date.now() });
+      message.success(`「${p.name}」连接成功`);
+    } catch (e: any) {
+      message.error(`「${p.name}」连接失败：${e?.message || String(e)}`);
+    } finally {
+      setTestingProfileId(null);
+    }
+  };
+
+  const onRemoveProfile = (p: ModelProfile) => {
+    if (config.modelProfiles.length <= 1) {
+      message.warning('至少保留一个模型配置');
+      return;
+    }
+    Modal.confirm({
+      title: `删除模型「${p.name}」？`,
+      content:
+        p.id === config.activeProfileId
+          ? '这是当前正在使用的模型，删除后会自动切换到列表里的第一个模型。'
+          : '删除后需要重新填写端点与 API Key 才能恢复。',
+      okText: '删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: () => {
+        if (removeProfile(p.id)) message.success('已删除');
+        else message.warning('删除失败：至少保留一个模型配置');
+      },
+    });
   };
 
   // ===== 开机自启动 & 本地备份目录 =====
@@ -1828,201 +1809,109 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                 <div className="section-icon-box">
                   <RobotOutlined />
                 </div>
-                大模型服务商与 API 接入
+                模型管理
               </div>
-              <Tag color={llmReady ? 'green' : 'orange'}>
-                {llmReady ? '配置完整' : '待完善配置'}
-              </Tag>
-            </div>
-
-            <div className="settings-grid">
-              <div className="sg-item">
-                <span className="field-label">服务商预设</span>
-                <Select
-                  style={{ width: '100%' }}
-                  value={config.model.provider as LLMProvider}
-                  onChange={(p) => {
-                    applyProviderDefaults(p);
-                    setTestResult(null);
-                    message.success(`已套用 ${PROVIDER_DEFAULTS[p].label} 默认端点（可继续修改）`);
-                  }}
-                  options={(Object.keys(PROVIDER_DEFAULTS) as LLMProvider[]).map((p) => ({
-                    label: PROVIDER_DEFAULTS[p].label,
-                    value: p,
-                  }))}
-                />
-              </div>
-              <div className="sg-item">
-                <span className="field-label">Base URL</span>
-                <Input
-                  value={config.model.baseUrl}
-                  onChange={(e) => { setModel({ baseUrl: e.target.value }); setTestResult(null); }}
-                  placeholder="https://api.deepseek.com"
-                />
-              </div>
-              <div className="sg-item wide">
-                <span className="field-label">模型名称</span>
-                <AutoComplete
-                  style={{ width: '100%' }}
-                  value={config.model.model}
-                  onChange={(v) => { setModel({ model: v }); setTestResult(null); }}
-                  options={modelOptions.map((m) => ({
-                    value: m,
-                    label: m,
-                  }))}
-                  placeholder="选择或输入模型名"
-                  filterOption={(input, option) =>
-                    String(option?.value ?? '').toLowerCase().includes(input.toLowerCase())
-                  }
-                />
-              </div>
-              {/* 思考强度：填在「模型名称」右侧的留白格里。能力判定完全由 thinkingCapability.ts 决定 ——
-                  不支持思考的模型开关恒为关且不可点，请求侧也不会附加任何思考参数。
-                  排版：开关（antd 原生尺寸）+ 强度档（antd 原生尺寸 Select，flex:1 撑满整列），
-                  不自绘边框 —— 这样强度档与同排 Input 完全同款，右边缘与 Base URL / API Key 齐平。 */}
-              <div className="sg-item">
-                <span className="field-label">思考强度</span>
-                <Tooltip title={thinkingProfile.note}>
-                  <div className="llm-thinkingrow">
-                    <Switch
-                      checked={thinkingOn}
-                      disabled={!thinkingSupported || thinkingLocked}
-                      onChange={(v) => { setThinking({ enabled: v }); setTestResult(null); }}
-                    />
-                    {!thinkingSupported ? (
-                      <span className="llm-thinkingrow__hint">该模型不支持思考</span>
-                    ) : thinkingProfile.efforts.length > 0 ? (
-                      <Select
-                        popupMatchSelectWidth={false}
-                        value={
-                          thinkingProfile.efforts.includes(thinkingEffort)
-                            ? thinkingEffort
-                            : thinkingProfile.defaultEffort || thinkingProfile.efforts[0]
-                        }
-                        disabled={!thinkingCanAdjustEffort}
-                        onChange={(v) => { setThinking({ effort: v }); setTestResult(null); }}
-                        options={thinkingProfile.efforts.map((e) => ({
-                          value: e,
-                          label: thinkingEffortLabel(thinkingProfile, e),
-                        }))}
-                      />
-                    ) : (
-                      // 该服务商（如 GLM）只提供开关、不提供强度档
-                      <span className="llm-thinkingrow__hint">
-                        {thinkingLocked ? '固定开启' : thinkingOn ? '已开启' : '未开启'}
-                      </span>
-                    )}
-                  </div>
-                </Tooltip>
-              </div>
-              {/* 上下文长度：按所用模型的**实际窗口**填写（1M / 252K / 128K…）。
-                  它决定每次 AI 调用能投喂多少简历与 JD —— 填小了长简历只剩前半段被读到，
-                  填大了超过模型实际窗口会直接 400。字段级解释走 Tooltip（不常驻页面文案）。 */}
-              <div className="sg-item">
-                <span className="field-label">上下文长度</span>
-                <Tooltip
-                  title={
-                    <span>
-                      按所用模型的**实际**上下文窗口填写（如 1M=1000K、252K、128K）。
-                      <br />
-                      它决定每次 AI 调用能投喂多少简历与岗位描述：填小了长简历只剩前半段进入模型，
-                      填大了超出模型实际窗口会请求失败。
-                      <br />
-                      <br />
-                      当前口径：{ctxBudget.note}
-                    </span>
-                  }
-                >
-                  <div className="llm-thinkingrow">
-                    <Select
-                      style={ctxCustomMode ? undefined : { width: '100%' }}
-                      popupMatchSelectWidth={false}
-                      value={ctxCustomMode ? 'custom' : ctxWindow}
-                      onChange={(v) => {
-                        if (v === 'custom') {
-                          setCtxCustom(true);
-                          return;
-                        }
-                        setCtxCustom(false);
-                        setContextWindowValue(Number(v));
-                      }}
-                      options={[
-                        ...CONTEXT_WINDOW_PRESETS.map((p) => ({ value: p.value, label: p.label })),
-                        { value: 'custom', label: '自定义…' },
-                      ]}
-                    />
-                    {ctxCustomMode ? (
-                      <InputNumber
-                        style={{ flex: 1, minWidth: 96 }}
-                        min={CONTEXT_WINDOW_MIN}
-                        max={CONTEXT_WINDOW_MAX}
-                        step={1000}
-                        value={ctxWindow}
-                        onChange={(v) => setContextWindowValue(Number(v) || DEFAULT_CONTEXT_WINDOW)}
-                        addonAfter="tokens"
-                      />
-                    ) : null}
-                  </div>
-                </Tooltip>
-              </div>
-              {/* 上下文用量：全满（吃满窗口） / 40%（省 token、提速）。
-                  预算的实际扣减口径（输出预留 + 安全边际）由 contextBudget.ts 统一决定，UI 不重复计算。 */}
-              <div className="sg-item">
-                <span className="field-label">上下文用量</span>
-                <Tooltip
-                  title={
-                    <span>
-                      决定每次 AI 调用用掉窗口的多少：<b>全满</b>按窗口上限投喂（信息最全、token 最多）；
-                      <b>40%</b>只投喂四成（更省 token、响应更快，长简历可能只进入前半段）。
-                      <br />
-                      <br />
-                      当前可投喂上下文约 {formatTokenCount(ctxBudget.inputBudgetTokens)} tokens
-                      （≈同量汉字）；已扣除输出预留 {formatTokenCount(ctxBudget.outputReserveTokens)} 与安全边际。
-                    </span>
-                  }
-                >
-                  <Segmented
-                    block
-                    value={ctxUsage}
-                    onChange={(v) => setContextUsage(v as ContextUsage)}
-                    options={[
-                      { value: 'full', label: CONTEXT_USAGE_LABELS.full },
-                      { value: 'compact', label: CONTEXT_USAGE_LABELS.compact },
-                    ]}
-                  />
-                </Tooltip>
-              </div>
-            </div>
-
-            <div className="sg-item" style={{ marginTop: 16 }}>
-              <span className="field-label">API Key</span>
-              <div className="llm-keyrow">
-                <Input.Password
-                  value={config.model.apiKey}
-                  onChange={(e) => { setModel({ apiKey: e.target.value }); setTestResult(null); }}
-                  placeholder="sk-..."
-                />
-                <Button
-                  type="primary"
-                  icon={<CheckCircleOutlined />}
-                  loading={testing}
-                  onClick={testConnection}
-                  className="btn-uniform"
-                >
-                  测试连接
+              <Space size={8}>
+                <Tag color={llmReady ? 'green' : 'orange'}>
+                  {llmReady ? `使用中：${activeProfile?.name || '未命名模型'}` : '待完善配置'}
+                </Tag>
+                <Button type="primary" size="small" icon={<PlusOutlined />} onClick={openAddModel}>
+                  添加模型
                 </Button>
-              </div>
+              </Space>
             </div>
 
-            {testResult && (
-              <Alert
-                style={{ marginTop: 14, borderRadius: 8 }}
-                type={testResult.ok ? 'success' : 'error'}
-                showIcon
-                message={testResult.ok ? 'LLM 接口连接成功' : 'LLM 接口连接失败'}
-                description={testResult.msg}
-              />
-            )}
+            <div className="model-mgr-tip">
+              配置 API Key 即可添加更多可用模型。已保存的模型可随时切换，切换后所有 AI 功能立即使用新模型；
+              每套配置的端点与 Key 互相独立，不会互相覆盖。
+            </div>
+
+            <Table<ModelProfile>
+              className="model-mgr-table"
+              size="small"
+              rowKey="id"
+              pagination={false}
+              dataSource={config.modelProfiles}
+              columns={[
+                {
+                  title: '模型',
+                  dataIndex: 'name',
+                  render: (_: unknown, p: ModelProfile) => (
+                    <div className="model-mgr-cell">
+                      <div className="model-mgr-cell__name">
+                        <span className="model-mgr-cell__label">{p.name}</span>
+                        {p.id === config.activeProfileId && (
+                          <Tag color="green" bordered={false} className="model-mgr-badge">
+                            使用中
+                          </Tag>
+                        )}
+                        {!String(p.apiKey || '').trim() && (
+                          <Tag color="orange" bordered={false} className="model-mgr-badge">
+                            缺 API Key
+                          </Tag>
+                        )}
+                      </div>
+                      <div className="model-mgr-cell__sub">
+                        {p.model}
+                        {hostOf(p.baseUrl) ? ` · ${hostOf(p.baseUrl)}` : ''}
+                      </div>
+                    </div>
+                  ),
+                },
+                {
+                  title: '服务商',
+                  dataIndex: 'provider',
+                  width: 110,
+                  // 去掉标签里的括注（「自定义（OpenAI 兼容）」→「自定义」）：这一列只有 110px，
+                  // 带括注会折成三行把行高拉开，标签全名在编辑弹窗的选择器里仍可见。
+                  render: (v: string) =>
+                    String(PROVIDER_DEFAULTS[v as LLMProvider]?.label || v).replace(/（.*?）/g, ''),
+                },
+                {
+                  title: '状态',
+                  width: 100,
+                  render: (_: unknown, p: ModelProfile) =>
+                    p.lastTestedAt ? (
+                      <span className="model-mgr-ok">
+                        <CheckCircleOutlined /> 已测通
+                      </span>
+                    ) : (
+                      <span className="model-mgr-dim">未测试</span>
+                    ),
+                },
+                {
+                  title: '操作',
+                  width: 252,
+                  align: 'right' as const,
+                  render: (_: unknown, p: ModelProfile) => (
+                    <Space size={2}>
+                      <Button
+                        size="small"
+                        type="text"
+                        loading={testingProfileId === p.id}
+                        onClick={() => onTestProfile(p)}
+                      >
+                        测试
+                      </Button>
+                      <Button
+                        size="small"
+                        type="text"
+                        disabled={p.id === config.activeProfileId}
+                        onClick={() => onActivateModel(p.id)}
+                      >
+                        设为当前
+                      </Button>
+                      <Button size="small" type="text" onClick={() => openEditModel(p.id)}>
+                        编辑
+                      </Button>
+                      <Button size="small" type="text" danger onClick={() => onRemoveProfile(p)}>
+                        删除
+                      </Button>
+                    </Space>
+                  ),
+                },
+              ]}
+            />
 
             {/* 网关能力探测结果：本地 / 自定义 OpenAI 兼容端点经 /v1/models 动态判定能力。
                 徽标展示思考 / 上下文 / 文本 / 图像 / 工具；探测失败时给一行轻提示（不打断配置）。 */}
@@ -2077,6 +1966,16 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
               🔒 API Key 保存在本机 localStorage（<strong>明文存储，应用未做额外加密</strong>），仅用于直连你在上方配置的模型服务商，绝不会上传至第三方服务器；请避免在共用设备上使用。未配置时职业画像与岗位匹配将自动回退到本地规则初稿。
             </Paragraph>
           </div>
+
+          <ModelProfileModal
+            open={modelModalOpen}
+            profileId={editingProfileId}
+            gatewayModels={gatewayModels}
+            onClose={() => {
+              setModelModalOpen(false);
+              setEditingProfileId(null);
+            }}
+          />
 
           <div className="settings-section-card">
             <div className="settings-section-header">

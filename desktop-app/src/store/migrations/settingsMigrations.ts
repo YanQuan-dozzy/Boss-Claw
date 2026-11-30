@@ -5,6 +5,11 @@
 // 约定：每条迁移 id = 落地日期 + 主题；describe = 一句话说明；apply = 返回修补后的配置片段。
 // 迁移是「一次性的」——新用户打入没有这些历史字段，apply 对缺字段为幂等空操作。
 import type { AppConfig } from '@/lib/bossclaw/types';
+import {
+  DEFAULT_MODEL_PROFILE_ID,
+  modelFromProfile,
+  normalizeModelProfile,
+} from '@/lib/bossclaw/modelProfiles';
 
 /** 已退役的 config.batchDelivery（早中晚分批）在 merge 时被剥离前的老结构，仅用于一次性迁移。 */
 export interface LegacyBatchDelivery {
@@ -109,6 +114,46 @@ const MIGRATIONS: SettingsMigration[] = [
     id: '2026-09-16-comm-stuck-180-to-60',
     describe: '沟通看门狗旧默认 180s → 60s',
     apply: (pc) => (Number(pc.commStuckTimeoutSec) === 180 ? { commStuckTimeoutSec: 60 } : {}),
+  },
+  {
+    // 2026-11-30：模型配置「条目化」——单份 config.model → modelProfiles[] + activeProfileId。
+    //
+    // 两种输入：
+    //   ① 老用户：没有任何条目 → 用旧 config.model 生成首条（Key / 端点 / 窗口 / 思考全部保留），
+    //      并把它设为当前，再回写 config.model（保证「迁移后行为完全不变」）；
+    //   ② 已有条目（升级过一次，或用户手改 localStorage）→ 只做**字段补齐 + 激活指向校正**，
+    //      不重建、不覆盖用户已存的条目。
+    // 幂等：payload 不含 modelProfiles 时 ① 每次都会执行且结果相同（id 固定为 DEFAULT_MODEL_PROFILE_ID）。
+    id: '2026-11-30-model-profiles',
+    describe: '模型配置条目化（单条 model → 可切换的 modelProfiles 列表）',
+    apply: (pc, base) => {
+      const rawProfiles = (pc as Partial<AppConfig>).modelProfiles;
+      const list = Array.isArray(rawProfiles) ? rawProfiles : [];
+      if (list.length > 0) {
+        const profiles = list.map((p) => normalizeModelProfile(p));
+        const wanted = String((pc as Partial<AppConfig>).activeProfileId || '');
+        const activeProfileId = profiles.some((p) => p.id === wanted) ? wanted : profiles[0].id;
+        const active = profiles.find((p) => p.id === activeProfileId) || profiles[0];
+        // 同时回写 config.model：条目是真源，快照应恒等于激活条目。
+        // 这一步顺带自愈「config.model 缺新增字段（outputWindow/supportsImageInput）」的持久化残留。
+        return { modelProfiles: profiles, activeProfileId, model: modelFromProfile(active) };
+      }
+      // ① 老用户：把存量配置条目化。model 与 base.current.model 合并——persisted 优先，
+      // 缺失字段（如新增的 outputWindow）由 normalize 的默认值补齐。
+      const legacyModel = { ...base.current.model, ...((pc.model || {}) as Partial<AppConfig['model']>) };
+      const profile = normalizeModelProfile({
+        ...legacyModel,
+        id: DEFAULT_MODEL_PROFILE_ID,
+        name: '',
+        createdAt: 0,
+        updatedAt: 0,
+      });
+      return {
+        modelProfiles: [profile],
+        activeProfileId: profile.id,
+        model: modelFromProfile(profile),
+      };
+    },
   },
 ];
 

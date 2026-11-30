@@ -75,9 +75,21 @@ export const CONTEXT_WINDOW_MAX = 2_000_000;
 
 /**
  * 输出预留的默认值：一次响应最多可能写回的 token（reason + greeting + 五维 evidence 等）。
- * 调用点能用 `outputTokens` 覆盖；不覆盖时按此值保守预留。
+ * 调用点能用 `outputTokens` 覆盖；不覆盖时优先用用户在模型管理里声明的「输出窗口」，再退回此值。
  */
 export const DEFAULT_OUTPUT_RESERVE_TOKENS = 4_096;
+
+/** 设置页「输出预留」下拉预设（value 为 token 数；用户也可手填）。 */
+export const CONTEXT_OUTPUT_WINDOW_PRESETS: { value: number; label: string }[] = [
+  { value: 4_096, label: '4,096' },
+  { value: 8_192, label: '8,192' },
+  { value: 16_384, label: '16K' },
+  { value: 32_768, label: '32K' },
+];
+
+/** 输出预留的合法区间：低于 512 会把 JSON 契约挤断，高于窗口本身则让输入预算无意义。 */
+export const OUTPUT_WINDOW_MIN = 512;
+export const OUTPUT_WINDOW_MAX = 131_072;
 
 /**
  * 安全边际：吸收「估算误差 + 消息协议开销（role / 分隔符）+ 服务端模板注入」。
@@ -129,6 +141,17 @@ export function resolveContextUsage(
   return model?.contextUsage === 'compact' ? 'compact' : 'full';
 }
 
+/**
+ * 解析并规范化「输出预留」。
+ * 缺失 / 非法（老用户持久化无该字段）→ DEFAULT_OUTPUT_RESERVE_TOKENS，
+ * 与改造前的行为完全一致，不会因为新增字段让老配置的投喂量发生变化。
+ */
+export function resolveOutputWindow(model: Partial<AppConfig['model']> | undefined): number {
+  const raw = Number(model?.outputWindow);
+  if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_OUTPUT_RESERVE_TOKENS;
+  return Math.min(Math.max(Math.floor(raw), OUTPUT_WINDOW_MIN), OUTPUT_WINDOW_MAX);
+}
+
 export interface ContextBudget {
   /** 规范化后的窗口上限（tokens） */
   windowTokens: number;
@@ -158,10 +181,16 @@ export function resolveContextBudget(
   const usage = resolveContextUsage(model);
   const ratio = CONTEXT_USAGE_RATIO[usage];
   const rawOutput = Number(opts.outputTokens);
+  // 输出预留 = min(调用点自己需要的量, 用户声明的「输出窗口」)。
+  // 取 min 的方向性很关键：调用点要 3200 就按 3200 留（声明 8K 不会白白多占），
+  // 但声明了 2K 输出的小模型，调用点要 4096 时只能留 2K —— 多出来的窗口全给输入侧。
+  // 老配置没有该字段 → resolveOutputWindow 返回 DEFAULT_OUTPUT_RESERVE_TOKENS，
+  // 与改造前 min(需要量, 4096) 的实际效果等价（原实现就是 4096 兜底），投喂量不会突变。
+  const declaredOutput = resolveOutputWindow(model);
   const outputReserveTokens =
     Number.isFinite(rawOutput) && rawOutput > 0
-      ? Math.floor(rawOutput)
-      : DEFAULT_OUTPUT_RESERVE_TOKENS;
+      ? Math.min(Math.floor(rawOutput), declaredOutput)
+      : declaredOutput;
   const usableWindow = Math.floor(windowTokens * ratio);
   const inputBudgetTokens = Math.max(
     MIN_INPUT_BUDGET_TOKENS,
@@ -194,12 +223,13 @@ export function formatTokenCount(tokens: number): string {
 }
 
 /**
- * 缓存 key 签名：把「窗口 + 档位」纳入 AI 结果缓存的 key。
+ * 缓存 key 签名：把「窗口 + 档位 + 输出预留」纳入 AI 结果缓存的 key。
  * 必要性——短文本（如几百字的简历片段）在任何档位下都不会被截断，messages 完全相同；
  * 若不把档位写进 key，用户从 40% 切到全满后会**命中旧缓存**、看起来像「开关没生效」。
+ * 输出预留同理：改小预留会放宽输入预算，同一段长文本的裁剪结果随之变化。
  */
 export function contextBudgetSignature(model: Partial<AppConfig['model']> | undefined): string {
-  return `ctx:${resolveContextWindow(model)}:${resolveContextUsage(model)}`;
+  return `ctx:${resolveContextWindow(model)}:${resolveContextUsage(model)}:out${resolveOutputWindow(model)}`;
 }
 
 /** 把文本裁到「不允许超过 tokenLimit」的字符下标（先按比例粗切，再渐进收敛 + 行/句边界对齐）。 */

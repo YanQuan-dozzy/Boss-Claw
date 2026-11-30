@@ -20,6 +20,45 @@ export type JobPlatform = 'boss' | 'liepin' | 'zhaopin' | 'job51';
 // （硅基流动、火山方舟参考 AI-BossJob 的多模型接入，均为 OpenAI 兼容端点）
 export type ModelProvider = 'openai' | 'deepseek' | 'qwen' | 'zhipu' | 'siliconflow' | 'volces' | 'custom';
 
+/**
+ * 已保存的模型配置（「模型管理」列表里的一条）。
+ *
+ * 背景：早期只有一个 `config.model`，换模型 = 覆盖唯一配置，想切回来必须重填一遍 API Key。
+ * 现在支持保存多条并随时切换 —— 本类型即**单一真源**，`config.model` 只是当前激活条目的快照
+ * （由 useSettingsStore 的 action 单点同步，禁止别处各自维护一份）。
+ *
+ * 为什么仍然把字段平铺而不是嵌套一层 `model`：`callModel(messages, config.model)` 是全项目
+ * 48 处 AI 调用的入参签名，保持扁平才能让存量调用点一行不改。
+ */
+export interface ModelProfile {
+  /** 稳定 id（列表 key / 激活指向都用它；不用模型名，因为同名模型可以有多套 key） */
+  id: string;
+  /** 展示名称（列表主列），默认「服务商 · 模型名」，用户可改 */
+  name: string;
+  provider: ModelProvider;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  temperature: number;
+  /** 思考意图（实际是否发参数由 thinkingCapability.ts 按服务商+模型名判定） */
+  thinking: { enabled: boolean; effort: string };
+  /** 上下文窗口上限（tokens），决定单次请求能投喂多少上下文（唯一消费方 contextBudget.ts） */
+  contextWindow: number;
+  /** 单次响应预留的输出 token：从窗口里先扣掉这么多留给回复（0/非法 → 用 DEFAULT_OUTPUT_RESERVE_TOKENS） */
+  outputWindow: number;
+  contextUsage: 'full' | 'compact';
+  /**
+   * 声明该模型支持图片输入。**当前版本的 AI 链路尚未发送任何图片**（图片只作为聊天附件直发 BOSS），
+   * 因此这是一个「记录型」标记：不改变请求体，避免出现「开关打开但并无图片入模」的错觉。
+   * 保留它是为了后续接入多模态时不再改动持久化结构。
+   */
+  supportsImageInput: boolean;
+  /** 最近一次「测试连接」成功的时间戳（0 / 缺失 = 从未成功测过） */
+  lastTestedAt?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 // HR 活跃度过滤：由用户在设置中指定（确定性规则，非 AI 判断），用于跳过长期不活跃的岗位
 // 7 级口径对齐 AI-BossJob（在线/刚刚活跃/今日活跃/3日内活跃/本周活跃/本月活跃/半年前活跃）
 export type HrActivityFilter = 'any' | 'month' | 'week' | '3days' | 'today' | 'justActive' | 'online';
@@ -239,7 +278,22 @@ export interface AppConfig {
      * 长简历可能丢尾部细节）。实际预算计算见 contextBudget.ts（扣除输出预留与安全边际）。
      */
     contextUsage: 'full' | 'compact';
+    /**
+     * 单次响应预留的输出 token（从窗口里先扣掉留给回复）。
+     * 与 contextWindow 分列是为了让「输入能喂多少 / 输出留多少」可分别声明：
+     * 小输出模型（如 4K）预留过多会白白挤掉简历，预留过少则长 JSON 会被截断。
+     */
+    outputWindow: number;
+    /** 声明该模型支持图片输入（记录型标记，当前链路不发送图片；说明见 ModelProfile） */
+    supportsImageInput: boolean;
   };
+  /**
+   * 已保存的模型配置列表（模型管理）。`config.model` 恒等于 `activeProfileId` 指向条目的快照。
+   * 老用户升级时由 settingsMigrations 用原 `config.model` 生成首条，不会丢配置。
+   */
+  modelProfiles: ModelProfile[];
+  /** 当前激活的模型条目 id（不保证一定命中 —— 命中失败时由 store 回落到第一条） */
+  activeProfileId: string;
 }
 
 export interface ProfileFacts {

@@ -1,9 +1,16 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { createSafePersistStorage } from '@/lib/persistSafe';
-import type { AppConfig } from '@/lib/bossclaw/types';
+import type { AppConfig, ModelProfile } from '@/lib/bossclaw/types';
 import { DEFAULT_CONFIG } from '@/lib/bossclaw/defaults';
 import { PROVIDER_DEFAULTS, type LLMProvider } from '@/lib/bossclaw/providerPresets';
+import {
+  modelFromProfile,
+  profileFieldsFromModel,
+  normalizeModelProfile,
+  newModelProfileId,
+  DEFAULT_MODEL_PROFILE_ID,
+} from '@/lib/bossclaw/modelProfiles';
 import {
   applyMigrations,
   extractLegacyBatchDelivery,
@@ -14,6 +21,8 @@ import {
 // P1-10：模型提供商预设已收敛到 providerPresets.ts 单一来源，此处只 re-export 供设置页等
 // 既有 import（`import { PROVIDER_DEFAULTS } from '@/store/useSettingsStore'`）兼容使用。
 export { PROVIDER_DEFAULTS, type ProviderPreset, type LLMProvider } from '@/lib/bossclaw/providerPresets';
+// 模型条目的工具函数（映射 / 归一 / id）集中在 lib/bossclaw/modelProfiles.ts，此处 re-export 方便 UI 单点引用。
+export { modelFromProfile, profileFieldsFromModel, normalizeModelProfile, newModelProfileId, maskApiKey, hostOf, defaultProfileName } from '@/lib/bossclaw/modelProfiles';
 
 export interface LLMConfig {
   provider: LLMProvider;
@@ -37,9 +46,18 @@ export function consumeLegacyBatchDelivery(): LegacyBatchDelivery | null {
 interface SettingsState {
   config: AppConfig;
   setConfig: (patch: Partial<AppConfig>) => void;
+  /** 改「当前激活模型」。会同时回写激活条目，保证列表与实际请求一致。 */
   setModel: (patch: Partial<AppConfig['model']>) => void;
   applyProviderDefaults: (p: LLMProvider) => void;
   isLLMConfigured: () => boolean;
+  // ===== 模型管理（多套已保存配置）=====
+  /** 新增一条模型配置；返回新条目 id。默认直接设为当前（符合「加完就想用」的直觉）。 */
+  addProfile: (seed: Partial<ModelProfile>, opts?: { activate?: boolean }) => string;
+  updateProfile: (id: string, patch: Partial<ModelProfile>) => void;
+  /** 删除一条；返回是否删除成功（最后一条不允许删，避免「一个模型都没有」的空态）。 */
+  removeProfile: (id: string) => boolean;
+  activateProfile: (id: string) => boolean;
+  getActiveProfile: () => ModelProfile | null;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -47,22 +65,91 @@ export const useSettingsStore = create<SettingsState>()(
     (set, get) => ({
       config: DEFAULT_CONFIG,
       setConfig: (patch) => set((s) => ({ config: { ...s.config, ...patch } })),
-      setModel: (patch) => set((s) => ({ config: { ...s.config, model: { ...s.config.model, ...patch } } })),
+      setModel: (patch) =>
+        set((s) => {
+          const model = { ...s.config.model, ...patch };
+          // 双向一致：config.model 变了，激活条目也要跟着变（否则切走再切回来会丢改动）
+          const profiles = s.config.modelProfiles.map((p) =>
+            p.id === s.config.activeProfileId
+              ? { ...p, ...profileFieldsFromModel(model), updatedAt: Date.now() }
+              : p,
+          );
+          return { config: { ...s.config, model, modelProfiles: profiles } };
+        }),
       applyProviderDefaults: (p) =>
-        set((s) => ({
-          config: {
-            ...s.config,
-            model: {
-              ...s.config.model,
-              provider: p,
-              baseUrl: PROVIDER_DEFAULTS[p].baseUrl,
-              model: PROVIDER_DEFAULTS[p].model,
-            },
-          },
-        })),
+        set((s) => {
+          const model: AppConfig['model'] = {
+            ...s.config.model,
+            provider: p,
+            baseUrl: PROVIDER_DEFAULTS[p].baseUrl,
+            model: PROVIDER_DEFAULTS[p].model,
+          };
+          const profiles = s.config.modelProfiles.map((it) =>
+            it.id === s.config.activeProfileId
+              ? { ...it, ...profileFieldsFromModel(model), updatedAt: Date.now() }
+              : it,
+          );
+          return { config: { ...s.config, model, modelProfiles: profiles } };
+        }),
       isLLMConfigured: () => {
         const { model } = get().config;
         return Boolean(model.apiKey && model.baseUrl && model.model);
+      },
+      addProfile: (seed, opts) => {
+        const profile = normalizeModelProfile({ ...seed, id: seed.id || newModelProfileId(), createdAt: Date.now(), updatedAt: Date.now() });
+        set((s) => {
+          const profiles = [...s.config.modelProfiles, profile];
+          const activate = opts?.activate !== false;
+          return {
+            config: {
+              ...s.config,
+              modelProfiles: profiles,
+              ...(activate ? { activeProfileId: profile.id, model: modelFromProfile(profile) } : {}),
+            },
+          };
+        });
+        return profile.id;
+      },
+      updateProfile: (id, patch) =>
+        set((s) => {
+          const profiles = s.config.modelProfiles.map((p) =>
+            p.id === id ? normalizeModelProfile({ ...p, ...patch, id: p.id, createdAt: p.createdAt, updatedAt: Date.now() }) : p,
+          );
+          const active = profiles.find((p) => p.id === s.config.activeProfileId);
+          return {
+            config: {
+              ...s.config,
+              modelProfiles: profiles,
+              // 改的是当前激活条目 → 同步快照，下一次 AI 调用立刻生效
+              ...(active ? { model: modelFromProfile(active) } : {}),
+            },
+          };
+        }),
+      removeProfile: (id) => {
+        const s = get().config;
+        if (s.modelProfiles.length <= 1) return false;
+        const left = s.modelProfiles.filter((p) => p.id !== id);
+        if (left.length === 0) return false;
+        // 删的正是当前激活项 → 顺位切到剩下的第一条，不让 UI 停在「没有当前模型」的错位状态
+        const nextActive = s.activeProfileId === id ? left[0] : null;
+        set((st) => ({
+          config: {
+            ...st.config,
+            modelProfiles: left,
+            ...(nextActive ? { activeProfileId: nextActive.id, model: modelFromProfile(nextActive) } : {}),
+          },
+        }));
+        return true;
+      },
+      activateProfile: (id) => {
+        const p = get().config.modelProfiles.find((x) => x.id === id);
+        if (!p) return false;
+        set((s) => ({ config: { ...s.config, activeProfileId: p.id, model: modelFromProfile(p) } }));
+        return true;
+      },
+      getActiveProfile: () => {
+        const { modelProfiles, activeProfileId } = get().config;
+        return modelProfiles.find((p) => p.id === activeProfileId) || modelProfiles[0] || null;
       },
     }),
     {
@@ -82,7 +169,7 @@ export const useSettingsStore = create<SettingsState>()(
         // 一次性剥离退役字段 batchDelivery：转存到模块级变量，由 App 启动迁移为定时任务（幂等）
         const legacy = extractLegacyBatchDelivery(pc);
         if (legacy.artifact) legacyBatchDelivery = legacy.artifact;
-        // 剩余历史迁移（纯函数，只读入参）：每日目标/平台归一/模型名义/看门狗时长
+        // 剩余历史迁移（纯函数，只读入参）：每日目标/平台归一/模型名义/看门狗时长/模型条目化
         const migrated = applyMigrations(legacy.cleaned, {
           current: (current as SettingsState).config,
           deepseekMap: RETIRED_DEEPSEEK_MODEL_MAP,
@@ -105,3 +192,11 @@ export const getLLMConfig = (): LLMConfig & AppConfig['model'] => {
   const { model } = useSettingsStore.getState().config;
   return model;
 };
+
+/** 当前激活的模型条目（含展示名称 / 测试时间等只在列表里用到的字段）。 */
+export function getActiveModelProfile(): ModelProfile | null {
+  return useSettingsStore.getState().getActiveProfile();
+}
+
+/** 兜底用的预置条目 id（迁移与「最后一条不可删」判断共用）。 */
+export const FALLBACK_PROFILE_ID = DEFAULT_MODEL_PROFILE_ID;

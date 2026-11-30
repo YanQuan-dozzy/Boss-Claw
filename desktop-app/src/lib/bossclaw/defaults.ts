@@ -1,7 +1,10 @@
 import type { AppConfig, Profile, ProfileDraft, DirectionPlan, Stats, Workflow } from './types';
 import { PLATFORM_DEFAULT_DAILY_TARGET } from './platforms';
 import { PROVIDER_DEFAULTS, DEFAULT_PROVIDER, DEFAULT_MODEL_NAME } from './providerPresets';
-import { DEFAULT_CONTEXT_WINDOW } from './contextBudget';
+import { DEFAULT_CONTEXT_WINDOW, DEFAULT_OUTPUT_RESERVE_TOKENS } from './contextBudget';
+import { DEFAULT_MODEL_PROFILE_ID } from './modelProfiles';
+
+export { DEFAULT_MODEL_PROFILE_ID };
 
 // 对齐 job-claw-main\source\src\common.js 的 DEFAULTS
 export const DEFAULT_CONFIG: AppConfig = {
@@ -142,7 +145,32 @@ export const DEFAULT_CONFIG: AppConfig = {
     contextWindow: DEFAULT_CONTEXT_WINDOW,
     // 上下文用量档位默认「全满」（用户可见默认档，保持模型能力不被无谓阉割；想省 token 可切 40%）。
     contextUsage: 'full',
+    // 输出预留：与 contextBudget.ts 的兜底值一致（4K）。分列后用户可为自己模型的实际输出上限改小/改大。
+    outputWindow: DEFAULT_OUTPUT_RESERVE_TOKENS,
+    // 记录型标记：当前 AI 链路不发送图片（见 ModelProfile.supportsImageInput）
+    supportsImageInput: false,
   },
+  // 模型管理：新用户预置一条「DeepSeek 默认」，可直接改 Key 使用；老用户由迁移从旧 config.model 生成
+  modelProfiles: [
+    {
+      id: DEFAULT_MODEL_PROFILE_ID,
+      name: `${PROVIDER_DEFAULTS[DEFAULT_PROVIDER].label} · ${DEFAULT_MODEL_NAME}`,
+      provider: DEFAULT_PROVIDER,
+      baseUrl: PROVIDER_DEFAULTS[DEFAULT_PROVIDER].baseUrl,
+      apiKey: '',
+      model: DEFAULT_MODEL_NAME,
+      temperature: 0.1,
+      thinking: { enabled: false, effort: 'high' },
+      contextWindow: DEFAULT_CONTEXT_WINDOW,
+      outputWindow: DEFAULT_OUTPUT_RESERVE_TOKENS,
+      contextUsage: 'full',
+      supportsImageInput: false,
+      lastTestedAt: 0,
+      createdAt: 0,
+      updatedAt: 0,
+    },
+  ],
+  activeProfileId: DEFAULT_MODEL_PROFILE_ID,
 };
 
 export const DEFAULT_PROFILE: Profile | null = null;
