@@ -45,6 +45,7 @@
     "test:followup": "node scripts/followup-regression.mjs",
     "test:control-schema": "node scripts/control-schema-regression.mjs",
     "test:story-bank": "node scripts/story-bank-regression.mjs",
+    "test:interview-feedback": "node scripts/interview-feedback-regression.mjs",
     "test:job-nature": "node scripts/job-nature-filter-regression.mjs",
     "test:list-window": "node scripts/list-window-regression.mjs",
     "test:offer-compare": "node scripts/offer-compare-regression.mjs",

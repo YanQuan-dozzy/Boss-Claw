@@ -56,6 +56,8 @@ import { polishResumeWithAI } from '@/lib/bossclaw/resumeAI';
 import { runResumeCheckup, type ResumeCheckup, type IssueLevel } from '@/lib/bossclaw/resumeCheckup';
 // 个人故事库（P1-5）：STAR 素材沉淀，来源必须逐字可追溯
 import StoryBankPanel from '@/components/StoryBankPanel';
+// 面试补强方向（P1-5 回流一）：把跨场次重复出现的漏答点翻成「简历该补哪一类事实」
+import InterviewFeedbackPanel from '@/components/InterviewFeedbackPanel';
 import { bridgeParseResume } from '@/lib/bridgeClient';
 import type { JobMeta, ProfileDraft } from '@/lib/bossclaw/types';
 import { EmptyState } from '@/components/feedback';
@@ -770,6 +772,9 @@ export default function Resume() {
 
       {/* 个人故事库（P1-5）：把简历里「带动作 / 带结果」的经历沉淀成 STAR 素材，不生成任何新事实 */}
       <StoryBankPanel />
+
+      {/* 面试补强方向（P1-5 回流一）：模拟面试的长期弱项 → 简历该补哪一类事实；只读，零 Token */}
+      <InterviewFeedbackPanel />
 
       {/* 底部整宽区块：AI 打招呼语提示词（工作台定制）
           独立成行 —— 窄屏（xs 单列堆叠）时必然落在「职业画像」之后，即页面最下方 */}

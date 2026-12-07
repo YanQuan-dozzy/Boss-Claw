@@ -58,6 +58,8 @@ const SUITES = [
   'control-schema-regression.mjs',
   // P1-5：个人故事库 —— 只搬运原文 / 来源逐字可追溯 / 失效只标记不删除
   'story-bank-regression.mjs',
+  // P1-5 回流一：面试补强方向 —— 表达类优先且不进简历 / 不足两场不出结论 / 只读零 Token
+  'interview-feedback-regression.mjs',
   // P2-2：岗位性质过滤 —— 否定表述不误判 / 甲方岗位不算外包 / 未说明制度一律放行
   'job-nature-filter-regression.mjs',
   // P2-4：长列表窗口化 —— 窗口算术封顶 / 「还有更多」判定 / 不许引入虚拟滚动库
