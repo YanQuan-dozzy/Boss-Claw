@@ -44,6 +44,26 @@ const SUITES = [
   'company-due-diligence-regression.mjs',
   // P1-6：求职进展（与 status 正交）—— 脏值归一 / 约面只前进 / 统计分布与漏斗面试数
   'progress-stage-regression.mjs',
+  // P0-1：岗位探活 —— 误杀比漏判贵得多，重点断言「在招的绝不被判死」（fail-open）
+  'liveness-regression.mjs',
+  // P0-2：结果回收时间线 + 投递归因（只追加不覆盖 / 旧数据兼容 / 分母只算已投递）
+  'outcome-attribution-regression.mjs',
+  // P1-1：评分校准 —— 样本不足闭嘴 / 只判档位序关系 / 永不自动改分
+  'calibration-regression.mjs',
+  // P1-3：简历独立体检 —— 纯文本层不假装有洞察 / 缺失项不许说「必须补」
+  'resume-checkup-regression.mjs',
+  // P1-2：投后跟进节奏 —— 工作日口径 / 有进展必出队 / 草稿绝不自动发送
+  'followup-regression.mjs',
+  // P1-6：控制桥 schema —— 覆盖必须完整（漏一个动作就失败）/ 错误码 / 旧客户端兼容
+  'control-schema-regression.mjs',
+  // P1-5：个人故事库 —— 只搬运原文 / 来源逐字可追溯 / 失效只标记不删除
+  'story-bank-regression.mjs',
+  // P2-2：岗位性质过滤 —— 否定表述不误判 / 甲方岗位不算外包 / 未说明制度一律放行
+  'job-nature-filter-regression.mjs',
+  // P2-4：长列表窗口化 —— 窗口算术封顶 / 「还有更多」判定 / 不许引入虚拟滚动库
+  'list-window-regression.mjs',
+  // P2-1：Offer 对比 —— 年总包口径 / 权重归一 / 差异必须引用原文（缺原文判无法核对）
+  'offer-compare-regression.mjs',
   'context-budget-regression.mjs',
   // issue #10：写失败必须可见（配额耗尽时数据静默不落盘 → 重启后进度回退）
   'persist-health-regression.mjs',

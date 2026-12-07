@@ -99,6 +99,8 @@ import {
 } from '@/lib/localBackup';
 import { HR_ACTIVITY_FILTER_OPTIONS } from '@/lib/bossclaw/hrActivity';
 import { INTERVIEW_MODE_FILTER_OPTIONS } from '@/lib/bossclaw/interviewMode';
+// P2-2 岗位性质过滤的选项文案（口径在 jobNatureFilter.ts，设置页只渲染）
+import { REST_FILTER_OPTIONS } from '@/lib/bossclaw/jobNatureFilter';
 import { CHINA_PROVINCES } from '@/lib/bossclaw/locationFilter';
 import { writeTargetLocations } from '@/lib/bossclaw/targetLocationSync';
 import { cleanSalary } from '@/lib/bossclaw/jobDisplay';
@@ -1525,6 +1527,32 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                   value={config.hrActivityFilter || 'any'}
                   onChange={(v) => setConfig({ hrActivityFilter: v })}
                   options={HR_ACTIVITY_FILTER_OPTIONS.map((o) => ({ label: o.label, value: o.value }))}
+                />
+              </div>
+              <div className="sg-item">
+                <span className="field-label">
+                  外包 / 驻场过滤
+                  <Tooltip title="命中标题或公司名里的「外包 / 驻场 / 派遣」，或 JD 里的「外包岗位 / 劳务派遣 / 驻场开发」这类短语即跳过；「非外包 / 无需驻场」等否定表述不会误判。纯本地规则、不消耗 Token，默认关闭。">
+                    <InfoCircleOutlined className="field-label__hint" />
+                  </Tooltip>
+                </span>
+                <Switch
+                  checked={config.excludeOutsourcing === true}
+                  onChange={(v) => setConfig({ excludeOutsourcing: v })}
+                />
+              </div>
+              <div className="sg-item">
+                <span className="field-label">
+                  工作制度
+                  <Tooltip title="排除单休 = 只排除明确写了单休 / 做六休一的岗位；只看双休 = 大小周也排除。**未写明工作制度的岗位一律放行**（未说明不等于单休）。判定复用日薪折算那套工作制度识别。">
+                    <InfoCircleOutlined className="field-label__hint" />
+                  </Tooltip>
+                </span>
+                <Select
+                  style={{ width: '100%' }}
+                  value={config.restFilter || 'any'}
+                  onChange={(v) => setConfig({ restFilter: v })}
+                  options={REST_FILTER_OPTIONS.map((o) => ({ label: o.label, value: o.value }))}
                 />
               </div>
               <div className="sg-item">

@@ -9,6 +9,8 @@ import { obj, str, bool, enumStr, WRITE_LOCAL, READ_ONLY } from '../schema.mjs';
 
 /** 渲染层白名单动作（src/lib/controlRuntime.ts 为唯一权威实现） */
 const RENDERER_ACTIONS = [
+  // P1-6：能力描述（只读）—— 调用后返回全部动作 / 参数 / 风险等级，等价于 GET /schema
+  'schema',
   'navigate',
   'setTheme',
   'setSidebarCollapsed',

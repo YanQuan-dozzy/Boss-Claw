@@ -63,6 +63,7 @@ import {
   formatScore,
   pct,
   rangeText,
+  type AttributionRow,
   type CrossRow,
   type StatsRangeKey,
   type StatsSnapshot,
@@ -71,10 +72,22 @@ import {
 import { buildDetailRows, buildSummaryRows, exportFilename, toCsv, type ExportKind } from '@/lib/bossclaw/statsExport';
 import { buildStatsReportHtml } from '@/lib/bossclaw/statsReport';
 import { PROGRESS_STAGE_META } from '@/lib/bossclaw/progressStage';
+// P1-1：评分校准（纯函数，只给结论不改分）
+import { buildCalibration, type CalibrationVerdict } from '@/lib/bossclaw/calibration';
+// P2-1：Offer 对比（纯本地决策矩阵，无 AI）
+import OfferComparePanel from '@/components/OfferComparePanel';
 import { STATUS_COLORS } from '@/theme';
 import { revealFile, saveCsvFile, saveReportPdf, type ExportOutcome } from '@/lib/bossclaw/statsExportRun';
 
 const { Text } = Typography;
+
+/** 校准结论 → 展示口径（只影响文案与颜色，不参与任何判断） */
+const CALIBRATION_VERDICT_META: Record<CalibrationVerdict, { label: string; color: string }> = {
+  ok: { label: '方向一致', color: STATUS_COLORS.success },
+  watch: { label: '需观察', color: STATUS_COLORS.warning },
+  inverted: { label: '出现倒挂', color: STATUS_COLORS.danger },
+  insufficient: { label: '样本不足', color: 'default' },
+};
 
 /* ============================ 小组件 ============================ */
 
@@ -291,6 +304,43 @@ function CrossTable({ rows }: { rows: CrossRow[] }) {
   );
 }
 
+function AttributionTable({ rows, minSample }: { rows: AttributionRow[]; minSample: number }) {
+  if (rows.length === 0) return <Text type="secondary" style={{ fontSize: 12 }}>暂无已投递样本</Text>;
+  return (
+    <div className="stats-table-wrap">
+      <table className="stats-table">
+        <thead>
+          <tr>
+            <th>分组</th>
+            <th className="num">已投递</th>
+            <th className="num">已回复</th>
+            <th className="num">回复率</th>
+            <th className="num">约面</th>
+            <th className="num">沉默</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <td className="name">
+                {r.label}
+                {r.sent < minSample && (
+                  <span style={{ marginLeft: 6, fontSize: 11, color: 'var(--fg-subtle)' }}>样本不足</span>
+                )}
+              </td>
+              <td className="num">{r.sent}</td>
+              <td className="num">{r.replied}</td>
+              <td className="num">{formatRate(r.replyRate)}</td>
+              <td className="num">{r.interview}</td>
+              <td className="num">{r.silent}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 /* ============================ 页面 ============================ */
 
 export default function Stats() {
@@ -319,6 +369,12 @@ export default function Stats() {
   const snapshot = useMemo<StatsSnapshot>(
     () => buildStatsSnapshot({ pending, taskRuns, directionPlan, config, range }),
     [pending, taskRuns, directionPlan, config, range]
+  );
+
+  // P1-1 评分校准：只读归因结果，不碰任何分数
+  const calibration = useMemo(
+    () => buildCalibration(snapshot.attribution.byFitLevel, snapshot.attribution.minSample),
+    [snapshot]
   );
 
   /* ---------- 导出（硬契约：每次都由用户在弹出的系统对话框里选保存位置） ---------- */
@@ -695,6 +751,85 @@ export default function Stats() {
             </Card>
           </div>
 
+          {/* 投递归因（P0-2）：回答「哪一档 / 哪个平台真的更容易收到回复」，不是只给总量 */}
+          <div className="stats-block">
+            <Card
+              size="small"
+              title="投递归因"
+              extra={<Text type="secondary" style={{ fontSize: 12 }}>已投递样本 {snapshot.attribution.sampleTotal} 条</Text>}
+            >
+              <div className="stats-row stats-row--2">
+                <div>
+                  <div className="block-label">按适配档位</div>
+                  <AttributionTable rows={snapshot.attribution.byFitLevel} minSample={snapshot.attribution.minSample} />
+                </div>
+                <div>
+                  <div className="block-label">按平台</div>
+                  <AttributionTable rows={snapshot.attribution.byPlatform} minSample={snapshot.attribution.minSample} />
+                </div>
+              </div>
+              <p className="stats-note">
+                只统计「已投递」岗位：回复率 = 收到 HR 任何回复（含拒绝）/ 已投递；约面 = 已约面 / 已面试 / 已获 Offer
+                （是回复的子集，两者不互斥）；沉默 = 已投递但至今没有任何回复。
+                样本少于 {snapshot.attribution.minSample} 条的分组标「样本不足」，仅供参考，不要据此调整投递策略。
+              </p>
+            </Card>
+          </div>
+
+          {/* 评分校准（P1-1）：只看「档位是否预测了结果」，只提示，永不自动改分 */}
+          <div className="stats-block">
+            <Card
+              size="small"
+              title="评分校准"
+              extra={
+                <Tag color={CALIBRATION_VERDICT_META[calibration.verdict].color} style={{ borderRadius: 6 }}>
+                  {CALIBRATION_VERDICT_META[calibration.verdict].label}
+                </Tag>
+              }
+            >
+              <div style={{ fontSize: 13, marginBottom: 8 }}>{calibration.headline}</div>
+              {calibration.buckets.length > 0 && (
+                <div className="stats-table-wrap">
+                  <table className="stats-table">
+                    <thead>
+                      <tr>
+                        <th>档位</th>
+                        <th className="num">样本</th>
+                        <th className="num">回复率</th>
+                        <th className="num">相对整体</th>
+                        <th className="num">约面率</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {calibration.buckets.map((b) => (
+                        <tr key={b.key}>
+                          <td className="name">
+                            {b.label}
+                            {!b.enough && (
+                              <span style={{ marginLeft: 6, fontSize: 11, color: 'var(--fg-subtle)' }}>样本不足</span>
+                            )}
+                          </td>
+                          <td className="num">{b.sample}</td>
+                          <td className="num">{formatRate(b.replyRate)}</td>
+                          <td className="num">
+                            {b.lift === null ? '—' : `${b.lift >= 0 ? '+' : '−'}${Math.abs(Math.round(b.lift * 100))}pt`}
+                          </td>
+                          <td className="num">{formatRate(b.interviewRate)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {calibration.findings.length > 0 && (
+                <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: 'var(--fg-subtle)' }}>
+                  {calibration.findings.map((f) => <li key={f}>{f}</li>)}
+                </ul>
+              )}
+              <p className="stats-note">{calibration.suggestions.join(' ')}</p>
+            </Card>
+          </div>
+
           {/* 投递趋势（独占整行：30 日桶需要宽度） */}
           <div className="stats-block">
             <Card
@@ -810,6 +945,11 @@ export default function Stats() {
               <div className="block-label stats-mt">方向 × 关键词 Top</div>
               <TopList items={snapshot.directionTop} icon={<FlagOutlined />} />
             </Card>
+          </div>
+
+          {/* Offer 对比（P2-1）：决策矩阵 + 薪资表述核对（只算数字，差异必须引用双方原文） */}
+          <div className="stats-block">
+            <OfferComparePanel />
           </div>
 
           {/* 状态汇总 */}

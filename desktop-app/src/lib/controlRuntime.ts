@@ -34,6 +34,8 @@ import {
   agentAnswerStats,
 } from '@/lib/bossclaw/agentAnswer';
 import { rerankPending, promoteApprovedToQueue } from '@/lib/bossclaw/priority';
+// P1-6：能力描述（schema 是能力真源，与 handlers 一一对应，不一致会被 control-schema-regression 拦下）
+import { ACTION_SPECS, buildControlSchema } from '@/lib/controlSchema';
 import { TASK_STAGE_META, TERMINAL_RUN_STATUSES, taskStageMetaFor } from '@/lib/bossclaw/taskState';
 import { isDeliveryClaimed } from '@/lib/bossclaw/deliveryLock';
 import { getBrowser } from '@/lib/browserRegistry';
@@ -64,6 +66,10 @@ interface ControlResult {
   message?: string;
   previous?: unknown;
   next?: unknown;
+  /** P1-6 结构化错误码（仅失败时出现；旧客户端仍可只读 message / applied） */
+  code?: string;
+  /** 该动作的风险等级（由 controlSchema.ts 统一声明，dispatch 统一附加） */
+  risk?: 'read' | 'write' | 'sensitive';
   [key: string]: unknown;
 }
 
@@ -185,6 +191,14 @@ type Handler = (params: Record<string, unknown>) => Promise<ControlResult> | Con
 
 const handlers: Record<string, Handler> = {
   state: () => ({ applied: true, message: '实时状态快照', next: snapshotState() }),
+
+  // P1-6：能力描述（只读）。schema 是「有哪些动作 / 要什么参数 / 风险多高」的唯一真源，
+  // 外部 agent 调一次就知道能做什么，不必读文档猜。
+  schema: () => ({
+    applied: true,
+    message: `能力清单：${Object.keys(handlers).length} 个动作（schema v${buildControlSchema(Object.keys(handlers)).schemaVersion}）`,
+    next: buildControlSchema(Object.keys(handlers)),
+  }),
 
   navigate: ({ route }) => {
     const r = String(route || '');
@@ -1020,14 +1034,30 @@ const handlers: Record<string, Handler> = {
 
 async function dispatch(op: ControlOp): Promise<ControlResult> {
   const action = String(op?.action || '');
+  const spec = ACTION_SPECS[action];
   const handler = handlers[action];
   if (!handler) {
-    return { applied: false, message: `不支持的动作：${action}（可用：${Object.keys(handlers).join(', ')}）` };
+    // P1-6：结构化错误码（旧客户端只读 applied/message 也不受影响）
+    return {
+      applied: false,
+      code: 'NOT_SUPPORTED',
+      risk: spec?.risk,
+      message: `不支持的动作：${action}（可用：${Object.keys(handlers).join(', ')}）`,
+      hint: '调用 { action: "schema" } 或 GET /schema 获取完整能力清单（含参数与风险等级）。',
+    };
   }
   try {
-    return await handler(op.params || {});
+    const out = await handler(op.params || {});
+    // 风险等级统一在此附加：主进程桥与 MCP 都不必自己维护第二份风险表
+    return { ...out, risk: spec?.risk || 'write' };
   } catch (e) {
-    return { applied: false, message: `动作 ${action} 执行异常：${(e as Error)?.message || e}` };
+    return {
+      applied: false,
+      code: 'INTERNAL',
+      risk: spec?.risk || 'write',
+      message: `动作 ${action} 执行异常：${(e as Error)?.message || e}`,
+      hint: '请查看应用内运行日志（含动作名与异常栈）后再重试。',
+    };
   }
 }
 
@@ -1037,6 +1067,8 @@ declare global {
       version: string;
       actions: string[];
       dispatch: (op: ControlOp) => Promise<ControlResult>;
+      /** P1-6：能力描述（与 GET /schema 同一份数据） */
+      schema: () => ReturnType<typeof buildControlSchema>;
       snapshot: () => Record<string, unknown>;
     };
   }
@@ -1049,10 +1081,18 @@ export function installControlRuntime(): void {
   if (typeof window === 'undefined') return;
   if (installed && !import.meta.env.DEV) return;
   installed = true;
+  const actions = Object.keys(handlers);
+  // DEV 下把 schema 缺口直接喊出来（生产不打扰用户，但 control-schema-regression 会拦下）
+  if (import.meta.env.DEV) {
+    const schema = buildControlSchema(actions);
+    if (schema.missing.length) console.warn('[controlRuntime] 以下动作缺少 schema 描述：', schema.missing);
+    if (schema.stale.length) console.warn('[controlRuntime] 以下 schema 描述没有对应动作：', schema.stale);
+  }
   window.__bossclawControl = {
-    version: '1.1.0',
-    actions: Object.keys(handlers),
+    version: '1.2.0',
+    actions,
     dispatch,
+    schema: () => buildControlSchema(actions),
     snapshot: snapshotState,
   };
 }

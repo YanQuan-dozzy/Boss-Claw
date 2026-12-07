@@ -37,6 +37,8 @@ import { effectiveDailyCap } from './safety';
 import { selectedDirectionItems } from './directions';
 import { fitLevelFromScore, type FitLevel } from './fitLevel';
 import { normalizeProgressStage } from './progressStage';
+// P0-2：结果归因统一走 outcome 时间线（旧数据由 outcomeTimeline 用 progressStage 合成单事件）
+import { outcomeSummary } from './outcome';
 import { STATUS_COLORS } from '../../theme';
 
 /* ============================ 时间范围 ============================ */
@@ -159,6 +161,45 @@ export interface CrossRow {
   avgScore: number | null;
 }
 
+/**
+ * 投递归因行（P0-2）：一条「分组 → 结果」的转化统计。
+ *
+ * 分子分母口径：
+ *  - 分母 `sent` 只统计 `status === 'sent'`（**已投递成功**）的岗位 —— 没投出去的不进归因，
+ *    否则「回复率」会被大量待确认岗位稀释成噪音；
+ *  - `replied` 含 HR 拒绝（HR 表态了就是回复过），`silent` = sent − replied（真正的沉默）；
+ *  - `interview` / `offer` 是 `replied` 的子集，不是互斥分类（同一条岗位可以既回复又约面）。
+ */
+export interface AttributionRow {
+  key: string;
+  label: string;
+  sent: number;
+  replied: number;
+  interview: number;
+  offer: number;
+  rejected: number;
+  /** 已投递但没有收到任何回复（且未拒绝） */
+  silent: number;
+  replyRate: number | null;
+  interviewRate: number | null;
+}
+
+/** 归因快照：按适配档位 / 按平台两个维度 */
+export interface AttributionBlock {
+  byFitLevel: AttributionRow[];
+  byPlatform: AttributionRow[];
+  /** 参与归因的样本总数（已投递岗位数） */
+  sampleTotal: number;
+  /** 低于该样本量的分组只展示、不据此下结论（UI 标「样本不足」） */
+  minSample: number;
+}
+
+/**
+ * 归因的最小样本量。20 不是统计学术语，而是**产品口径**：低于 20 条的任何比例都只是噪音，
+ * 用它去改评分提示词只会过拟合。P1-1 的评分校准也用同一个阈值，别各写一份。
+ */
+export const ATTRIBUTION_MIN_SAMPLE = 20;
+
 export interface StatsSnapshot {
   range: StatsRangeMeta;
   generatedAt: number;
@@ -236,6 +277,12 @@ export interface StatsSnapshot {
     /** 已标记（非 unknown）的条数 */
     marked: number;
   };
+
+  /**
+   * 投递归因（P0-2）：把「结果」按适配档位 / 平台切开，回答「哪一档真的更容易收到回复」。
+   * 分母是已投递岗位；样本 < minSample 的分组不得据此下结论（UI 会显式标注）。
+   */
+  attribution: AttributionBlock;
 
   companyTop: [string, number][];
   cityTop: [string, number][];
@@ -417,6 +464,48 @@ interface CrossAcc {
   analyzed: number;
 }
 
+/** 归因累加器（P0-2）：只收已投递样本，字段与 AttributionRow 一一对应 */
+interface AttrAcc {
+  label: string;
+  sent: number;
+  replied: number;
+  interview: number;
+  offer: number;
+  rejected: number;
+}
+
+/** 适配档位的展示顺序（从高到低），归因表的行序与它一致 */
+const FIT_ATTR_ORDER: FitLevel[] = ['strong', 'match', 'cautious', 'unfit'];
+
+/**
+ * 归因 Map → 行数组。
+ * @param order 指定行序（档位用）；缺省按样本量降序
+ */
+function toAttrRows(acc: Map<string, AttrAcc>, order?: readonly string[]): AttributionRow[] {
+  const rows = [...acc.entries()].map(([key, v]) => ({
+    key,
+    label: v.label,
+    sent: v.sent,
+    replied: v.replied,
+    interview: v.interview,
+    offer: v.offer,
+    rejected: v.rejected,
+    silent: Math.max(0, v.sent - v.replied),
+    replyRate: rate(v.replied, v.sent),
+    interviewRate: rate(v.interview, v.sent),
+  }));
+  if (order) {
+    const rank = (k: string) => {
+      const i = order.indexOf(k);
+      return i < 0 ? order.length : i;
+    };
+    rows.sort((a, b) => rank(a.key) - rank(b.key) || a.label.localeCompare(b.label, 'zh-Hans-CN'));
+  } else {
+    rows.sort((a, b) => b.sent - a.sent || a.label.localeCompare(b.label, 'zh-Hans-CN'));
+  }
+  return rows;
+}
+
 function toCrossRows(acc: Map<string, CrossAcc>): CrossRow[] {
   return [...acc.entries()]
     .map(([key, v]) => ({
@@ -473,6 +562,9 @@ export function buildStatsSnapshot(input: BuildStatsInput): StatsSnapshot {
   const cityMap = new Map<string, number>();
   const platformAcc = new Map<string, CrossAcc>();
   const directionAcc = new Map<string, CrossAcc>();
+  // P0-2 归因累加器：只收已投递（sent）样本，避免待确认岗位把回复率稀释成噪音
+  const fitAttrAcc = new Map<string, AttrAcc>();
+  const platformAttrAcc = new Map<string, AttrAcc>();
   const trendAdded = new Array<number>(buckets.length).fill(0);
   const trendSent = new Array<number>(buckets.length).fill(0);
   const trendScoreSum = new Array<number>(buckets.length).fill(0);
@@ -637,6 +729,28 @@ export function buildStatsSnapshot(input: BuildStatsInput): StatsSnapshot {
     // L-21：同上游口径（v>=0）保持一致
     if (score !== null && score >= 0) { dirAcc.scoreSum += score; dirAcc.analyzed += 1; }
     directionAcc.set(dirKey, dirAcc);
+
+    // ---- P0-2 投递归因：只统计真正投出去（status=sent）的岗位 ----
+    // 结果一律从 outcome 时间线读（旧数据由 outcomeSummary → outcomeTimeline 用 progressStage 兜底），
+    // 不在这里另算一套「有没有回复」的判定 —— 那会和统计页其它口径分叉。
+    if (p.status === 'sent') {
+      const res = outcomeSummary(p);
+      const bump = (acc: Map<string, AttrAcc>, key: string, label: string) => {
+        const cur = acc.get(key) || { label, sent: 0, replied: 0, interview: 0, offer: 0, rejected: 0 };
+        cur.sent += 1;
+        if (res.replied) cur.replied += 1;
+        if (res.interview) cur.interview += 1;
+        if (res.offer) cur.offer += 1;
+        if (res.rejected) cur.rejected += 1;
+        acc.set(key, cur);
+      };
+      const fitKey = p.analysis?.fitLevel || (score !== null && score >= 0 ? fitLevelFromScore(score) : null);
+      if (fitKey) {
+        const meta = STATS_FIT_LEVEL_META.find((m) => m.key === fitKey);
+        bump(fitAttrAcc, fitKey, meta?.label || fitKey);
+      }
+      bump(platformAttrAcc, pf, platformLabel(pf));
+    }
   }
 
   /* ---- 今日投递（独立于时间范围，按 sentAt） ---- */
@@ -730,6 +844,14 @@ export function buildStatsSnapshot(input: BuildStatsInput): StatsSnapshot {
       marked: progressMarked,
     },
 
+    attribution: {
+      byFitLevel: toAttrRows(fitAttrAcc, FIT_ATTR_ORDER),
+      byPlatform: toAttrRows(platformAttrAcc),
+      // 分母口径：已投递总数（含没有分析结果、无法归档的岗位）
+      sampleTotal: counts.sent,
+      minSample: ATTRIBUTION_MIN_SAMPLE,
+    },
+
     companyTop: topN(companyMap, 8),
     cityTop: topN(cityMap, 8),
     directionTop: topN(directionMap, 8),
@@ -768,6 +890,7 @@ function buildNotes(range: StatsRangeMeta, gran: TrendGranularity): string[] {
     '平均匹配分只统计已有 AI 分数的岗位，未分析岗位不计入分母。',
     '投递漏斗「已回复」按 AI 跟聊回复成功时间（replySentAt）计数，已回复条目仍属「已投递」；',
     '「面试」按求职进展（progressStage）为已约面 / 已面试 / 已获 Offer 的岗位数统计；进展缺失的旧数据归「未标记」。',
+    `投递归因只统计「已投递」岗位，回复率 = 收到 HR 任何回复（含拒绝）/ 已投递；样本少于 ${ATTRIBUTION_MIN_SAMPLE} 条的分组仅供参考。`,
   ];
 }
 

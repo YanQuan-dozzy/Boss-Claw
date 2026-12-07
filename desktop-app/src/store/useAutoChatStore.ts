@@ -27,7 +27,7 @@ import { rerankPending } from '@/lib/bossclaw/priority';
 import { platformEnabled, platformLabel, platformPriority, platformSupports } from '@/lib/bossclaw/platforms';
 import { claimDelivery, isDeliveryClaimed, releaseDelivery } from '@/lib/bossclaw/deliveryLock';
 import { hrReplyConvKey, notifyHrReply } from '@/lib/notify';
-import { nextStageOnInterview } from '@/lib/bossclaw/progressStage';
+import { autoOutcomePatch } from '@/lib/bossclaw/outcome';
 import type { PendingItem, ImageResume, JobPlatform, ProgressStage } from '@/lib/bossclaw/types';
 
 type ChatJobOutcome = 'success' | 'failed' | 'stop' | 'continue';
@@ -35,13 +35,17 @@ type ChatJobOutcome = 'success' | 'failed' | 'stop' | 'continue';
 /**
  * 自动推进求职进展（P1-6）：只写 progressStage / progressUpdatedAt，绝不动 status。
  * 读 store 里的**当前值**而不是调用方手里的快照 —— 跟聊期间用户可能已手动改成更靠后的阶段。
+ *
+ * P0-2 起同一次写入还会向 `outcome` 时间线追加一条 `auto` 事件（规则完全复用
+ * `autoOutcomePatch`：阶段推进口径只有一处，避免「快照推进了但时间线没记」）。
  */
-function markProgress(id: string, stage: ProgressStage): void {
+function markProgress(id: string, stage: ProgressStage, note?: string): void {
   const { pending, updatePending } = useDataStore.getState();
-  const cur = pending.find((p) => p.id === id)?.progressStage;
-  const next = stage === 'rejected_by_hr' ? stage : nextStageOnInterview(cur);
-  if (!next || next === cur) return;
-  updatePending(id, { progressStage: next, progressUpdatedAt: Date.now() });
+  const item = pending.find((p) => p.id === id);
+  if (!item) return;
+  const patch = autoOutcomePatch(item, stage, Date.now(), note);
+  if (Object.keys(patch).length === 0) return;
+  updatePending(id, patch);
 }
 
 /** 从岗位元信息中提取纯 encryptJobId */
@@ -202,8 +206,8 @@ async function aiReplyAndSend(args: {
   // HR 明确拒绝：不再回复，收口该会话（记录指纹 + 拒绝时间，避免下一轮重复生成）
   if (reply.outcome === 'hr_rejected') {
     updatePending(item.id, { hrRejectedAt: Date.now(), hrRepliedFingerprint: hrMessage });
-    // 求职进展：HR 拒绝是终态，总是覆盖（即使此前已到「已约面 / 已面试」）
-    markProgress(item.id, 'rejected_by_hr');
+    // 求职进展：HR 拒绝是终态，总是覆盖（即使此前已到「已约面 / 已面试」）；时间线留 HR 原话便于复盘
+    markProgress(item.id, 'rejected_by_hr', hrPreview);
     // 终态也提醒：HR 明确拒绝是用户最该立刻知道的一条（文案不同、绕过 10 分钟聚合）
     notifyHrReply({ ...notifyBase, rejected: true });
     addChatLog({
@@ -709,7 +713,7 @@ async function watchCycle(run: WatchRun): Promise<void> {
         watchHandled.set(convName, fp);
         if (matched) {
           useDataStore.getState().updatePending(matched.id, { hrRejectedAt: Date.now(), hrRepliedFingerprint: fp });
-          markProgress(matched.id, 'rejected_by_hr');
+          markProgress(matched.id, 'rejected_by_hr', fp);
         }
         notifyHrReply({ ...notifyBase, rejected: true });
         addChatLog({

@@ -13,6 +13,8 @@ import type {
   JobAnalysis,
   ImageResume,
   QualifiedJobExport,
+  StoryEntry,
+  OfferEntry,
 } from '@/lib/bossclaw/types';
 import { DEFAULT_STATS, DEFAULT_PROFILE, DEFAULT_PROFILE_DRAFT, DEFAULT_DIRECTION_PLAN, today } from '@/lib/bossclaw/defaults';
 import { cleanCompanyName } from '@/lib/bossclaw/jobDisplay';
@@ -63,6 +65,16 @@ interface DataState {
   imageResumes: ImageResume[];
   /** AI 生成的求职打招呼语（持久化）：定制简历「存入打招呼语」写入，工作台岗位沟通可选用（无招呼语时兜底） */
   greetings: string[];
+  /**
+   * 个人故事库（P1-5，持久化）：沉淀 STAR 素材。
+   * 每条都挂 `source.excerpt`（逐字来自简历），**不参与任何投递判定**，只是素材池。
+   */
+  storyBank: StoryEntry[];
+  /**
+   * Offer 对比（P2-1，持久化）：用户手工录入的多份 offer。
+   * 与求职进展（progressStage）无关，不参与任何投递 / 排序判定。
+   */
+  offers: OfferEntry[];
   /** 简历中心「打招呼语提示词」输入框内容（持久化）。
    *  生成时的提示词来源优先级：① skill（greetings 技能，含用户自定义技能）→ ② 本输入框内容 → ③ 都不满足则本地规则。 */
   greetingPrompt: string;
@@ -87,6 +99,10 @@ interface DataState {
   addImageResume: (item: ImageResume) => void;
   removeImageResume: (id: string) => void;
   setGreetings: (items: string[]) => void;
+  /** 整体替换个人故事库（P1-5）：增删都走 storyBank.ts 的纯函数算好再写入 */
+  setStoryBank: (items: StoryEntry[]) => void;
+  /** 整体替换 offer 列表（P2-1）：增删改都走 offerCompare.ts / 面板内纯函数 */
+  setOffers: (items: OfferEntry[]) => void;
   setGreetingPrompt: (prompt: string) => void;
   setCommunicationInfo: (info: string) => void;
   setProfile: (p: Profile | null) => void;
@@ -132,6 +148,8 @@ export const useDataStore = create<DataState>()(
       resumeImage: null,
       imageResumes: [],
       greetings: [],
+      storyBank: [],
+      offers: [],
       greetingPrompt: '',
       communicationInfo: '',
       profile: DEFAULT_PROFILE,
@@ -176,6 +194,8 @@ export const useDataStore = create<DataState>()(
       addImageResume: (item) => set((s) => ({ imageResumes: [...s.imageResumes, item] })),
       removeImageResume: (id) => set((s) => ({ imageResumes: s.imageResumes.filter((r) => r.id !== id) })),
       setGreetings: (items) => set({ greetings: Array.isArray(items) ? items.filter((g) => String(g || '').trim().length >= 8) : [] }),
+      setStoryBank: (items) => set({ storyBank: Array.isArray(items) ? items : [] }),
+      setOffers: (items) => set({ offers: Array.isArray(items) ? items : [] }),
       setGreetingPrompt: (prompt) => set({ greetingPrompt: String(prompt || '').trim() }),
       setCommunicationInfo: (info) => set({ communicationInfo: String(info || '') }),
       setProfile: (p) => set({ profile: p }),

@@ -37,6 +37,7 @@ import {
   CloseOutlined,
   PlusOutlined,
   InfoCircleOutlined,
+  SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import { useDataStore } from '@/store/useDataStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
@@ -51,12 +52,24 @@ import { normalizeStringList } from '@/lib/bossclaw/helpers';
 import { desensitizeResumeText } from '@/lib/bossclaw/resumeDesensitize';
 import { drawResumeImage } from '@/lib/bossclaw/resumeToImage';
 import { polishResumeWithAI } from '@/lib/bossclaw/resumeAI';
+// 简历独立体检（P1-3）：纯本地规则，零 Token；关键词层复用 resumeMatch 的同一套口径
+import { runResumeCheckup, type ResumeCheckup, type IssueLevel } from '@/lib/bossclaw/resumeCheckup';
+// 个人故事库（P1-5）：STAR 素材沉淀，来源必须逐字可追溯
+import StoryBankPanel from '@/components/StoryBankPanel';
 import { bridgeParseResume } from '@/lib/bridgeClient';
 import type { JobMeta, ProfileDraft } from '@/lib/bossclaw/types';
 import { EmptyState } from '@/components/feedback';
+import { STATUS_COLORS } from '@/theme';
 
 const { TextArea } = Input;
 const { Text } = Typography;
+
+/** 体检问题等级 → 颜色（语义色统一取自 theme.ts，禁止在页面里写字面色值） */
+const ISSUE_LEVEL_COLOR: Record<IssueLevel, string> = {
+  high: STATUS_COLORS.dangerStrong,
+  medium: STATUS_COLORS.warningStrong,
+  low: 'var(--fg-subtle)',
+};
 
 // ===== 职业画像多选字段：下拉面板对齐「投递方向」的候选词面板 =====
 // 口径（与 Directions.tsx 的 .direction-suggest 面板一致）：
@@ -134,6 +147,9 @@ export default function Resume() {
   const [previewMeta, setPreviewMeta] = useState<{ method: string; warning?: string } | null>(null);
   const [greetingBusy, setGreetingBusy] = useState(false);
   const [customPrompt, setCustomPrompt] = useState(storeGreetingPrompt || DEFAULT_ANALYZE_GREETING_INSTRUCTIONS);
+  // 简历独立体检（P1-3）：JD 可空（空 → 只做结构与 ATS 体检）
+  const [checkupJd, setCheckupJd] = useState('');
+  const [checkup, setCheckup] = useState<ResumeCheckup | null>(null);
   const [testJobTitle, setTestJobTitle] = useState('全栈开发实习生');
   const [testJobDesc, setTestJobDesc] = useState(TEST_JOB_DESC);
   const [dragging, setDragging] = useState(false);
@@ -419,6 +435,18 @@ export default function Resume() {
 
   const patch = (k: keyof ProfileDraft, v: any) => setDraft((d) => (d ? { ...d, [k]: v, updatedAt: Date.now() } : d));
 
+  /* ===== 简历独立体检（P1-3）===== */
+  // 用编辑框里的**当前内容**而不是已保存的 store 值：用户往往边改边想看看效果。
+  const onRunCheckup = () => {
+    if (!String(text || '').trim()) {
+      message.warning('请先导入或填写简历原文，再做体检');
+      return;
+    }
+    const result = runResumeCheckup(text, checkupJd, profile);
+    setCheckup(result);
+    message.success(`体检完成：${result.score} 分${result.hasJd ? '' : '（未提供 JD，仅结构体检）'}`);
+  };
+
   const methodLabel: Record<string, string> = {
     'text': 'TXT/MD 直接读取',
     'pdf-unicode-map': 'PDF 文本层（含字体映射）',
@@ -664,6 +692,84 @@ export default function Resume() {
           </Card>
         </Col>
       </Row>
+
+      {/* 简历独立体检（P1-3）：对任意一份简历给可量化反馈，纯本地零 Token，不改动简历内容 */}
+      <Card
+        size="small"
+        className="resume-card"
+        title={<><SafetyCertificateOutlined style={{ color: 'var(--brand)', marginRight: 6 }} />简历体检</>}
+        extra={<Text type="secondary" style={{ fontSize: 12 }}>纯本地规则 · 不消耗 Token · 不改动简历</Text>}
+      >
+        <Row gutter={[16, 16]}>
+          <Col xs={24} lg={10}>
+            <div className="resume-block">
+              <div className="resume-block__head">
+                <span className="resume-block__title">目标岗位 JD（可选）</span>
+              </div>
+              <TextArea
+                rows={6}
+                value={checkupJd}
+                onChange={(e) => setCheckupJd(e.target.value)}
+                placeholder="粘贴 JD 可做关键词覆盖体检；留空则只做结构与 ATS 体检"
+              />
+              <Space size={8} style={{ marginTop: 8 }}>
+                <Button type="primary" size="small" icon={<SafetyCertificateOutlined />} onClick={onRunCheckup}>
+                  开始体检
+                </Button>
+                {checkup && <Button size="small" onClick={() => setCheckup(null)}>清空结果</Button>}
+              </Space>
+            </div>
+          </Col>
+          <Col xs={24} lg={14}>
+            {!checkup ? (
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                体检结果会显示在这里：综合分、关键词覆盖（命中 / 画像有但简历没写 / 真实缺口）、结构与 ATS 风险。
+              </Text>
+            ) : (
+              <div>
+                <Space size={8} wrap style={{ marginBottom: 8 }}>
+                  <Tag color={checkup.score >= 80 ? 'green' : checkup.score >= 60 ? 'orange' : 'red'}>
+                    综合 {checkup.score} 分
+                  </Tag>
+                  {checkup.keyword && (
+                    <Tag color="blue">
+                      关键词覆盖 {checkup.keyword.coverageRatio}%（{checkup.keyword.matched}/{checkup.keyword.total}）
+                    </Tag>
+                  )}
+                  <Tag>{checkup.structure.wordCount} 字</Tag>
+                  {!checkup.hasJd && <Tag>未做关键词体检</Tag>}
+                </Space>
+                {checkup.issues.length === 0 ? (
+                  <Text type="secondary" style={{ fontSize: 12 }}>没有发现明显问题。</Text>
+                ) : (
+                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12 }}>
+                    {checkup.issues.map((it) => (
+                      <li key={it.title} style={{ marginBottom: 4 }}>
+                        <span style={{ color: ISSUE_LEVEL_COLOR[it.level], fontWeight: 600 }}>{it.title}</span>
+                        <span style={{ color: 'var(--fg-subtle)' }}>{` —— ${it.detail}`}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {checkup.keyword && checkup.keyword.completelyMissing.length > 0 && (
+                  <div style={{ marginTop: 8 }}>
+                    <Text type="secondary" style={{ fontSize: 12 }}>简历与画像都未出现：</Text>
+                    <div style={{ marginTop: 4 }}>
+                      {checkup.keyword.completelyMissing.slice(0, 10).map((k) => <Tag key={k}>{k}</Tag>)}
+                    </div>
+                  </div>
+                )}
+                <p style={{ fontSize: 12, color: 'var(--fg-subtle)', margin: '8px 0 0', textWrap: 'initial' }}>
+                  {checkup.notes[0]}
+                </p>
+              </div>
+            )}
+          </Col>
+        </Row>
+      </Card>
+
+      {/* 个人故事库（P1-5）：把简历里「带动作 / 带结果」的经历沉淀成 STAR 素材，不生成任何新事实 */}
+      <StoryBankPanel />
 
       {/* 底部整宽区块：AI 打招呼语提示词（工作台定制）
           独立成行 —— 窄屏（xs 单列堆叠）时必然落在「职业画像」之后，即页面最下方 */}

@@ -162,6 +162,17 @@ export interface AppConfig {
   /** 是否排除猎头岗位（对齐 AI-BossJob 的 excludeHeadhunters） */
   excludeHeadhunters: boolean;
   /**
+   * 是否排除「疑似外包 / 驻场」岗位（P2-2，确定性规则，默认关闭）。
+   * 判定口径见 jobNatureFilter.ts：标题 / 公司名里的关键字为强信号，JD 正文只认短语级信号，
+   * 「非外包 / 无需驻场」等否定表述一律不触发。
+   */
+  excludeOutsourcing?: boolean;
+  /**
+   * 工作制度筛选（P2-2）：`any` 不限 / `exclude_single` 排除单休 / `only_double` 只看双休。
+   * **未写明工作制度的岗位一律放行**（未说明 ≠ 单休），判定复用 workSchedule.ts。
+   */
+  restFilter?: 'any' | 'exclude_single' | 'only_double';
+  /**
    * 是否排除「JD 已过截止日期」的岗位（确定性硬约束，非 AI 判断）。
    * 猎聘 JD 正文末尾常带「截止日期：2027年07月16日」，过期后仍然投递纯属浪费配额。
    * 判定口径见 jobExpiry.ts（唯一权威）：只在 JD 显式写了截止日期时才判定，
@@ -531,6 +542,121 @@ export type ProgressStage =
   | 'offer'
   | 'rejected_by_hr';
 
+/**
+ * 结果回收事件（P0-2）。**追加式时间线**：只增不改，用于「什么时候发生了哪一步」，
+ * 与 `progressStage`（当前阶段，可被人工改写）并存 —— 后者是快照，前者是流水。
+ */
+export interface OutcomeEvent {
+  /** 事件对应的流程阶段（复用 ProgressStage，不新造枚举） */
+  stage: ProgressStage;
+  /** 事件时间戳 */
+  at: number;
+  /** 来源：AI 跟聊自动识别 / 用户手动标记 */
+  source: 'auto' | 'manual';
+  /** 可选备注（如 HR 原话摘录），只做展示，不参与统计 */
+  note?: string;
+}
+
+/** 结果时间线存储形态（`PendingItem.outcome`）。events 升序，长度上限见 outcome.ts 的 MAX_OUTCOME_EVENTS */
+export interface OutcomeState {
+  events: OutcomeEvent[];
+  updatedAt: number;
+}
+
+/**
+ * 个人故事库（P1-5，见 storyBank.ts）。
+ * 每条素材都必须挂 `source.excerpt`（逐字来自简历原文），
+ * 摘录对不上即视为「来源已失效」—— 只标记，绝不静默删除，也绝不允许凭空生成。
+ */
+export interface StorySource {
+  /** 来源类型：简历原文 / 模拟面试记录（本轮只做简历来源） */
+  kind: 'resume' | 'interview';
+  /** 原文摘录（必须能逐字在来源中找到） */
+  excerpt: string;
+  /** 可读定位（如「简历 · 第 12 行」） */
+  ref?: string;
+}
+
+/** STAR 素材条目：situation / task 由用户填，action / result 原样搬自原文 */
+export interface StoryEntry {
+  id: string;
+  title: string;
+  situation: string;
+  task: string;
+  action: string;
+  result: string;
+  source: StorySource;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** 抽取候选（尚未入库；不含任何改写过的内容） */
+export interface StoryCandidate {
+  title: string;
+  excerpt: string;
+  action: string;
+  result: string;
+  /** 在简历原文中的行号（从 1 开始，便于人工核对） */
+  line: number;
+}
+
+/** 决策矩阵权重（P2-1）：归一化与兜底见 offerCompare.ts::normalizeWeights */
+export interface OfferWeights {
+  pay: number;
+  commute: number;
+  overtime: number;
+  growth: number;
+  stability: number;
+}
+
+/**
+ * 一份 offer（P2-1，见 offerCompare.ts）。
+ * 金额单位统一为 **K**（千元）：「月 base K」「年终奖月数」「股权年折算 K」「签字费 K」。
+ * `claim` / `written` 只存**原文 + 用户填的数字**，不存任何解析结果 —— 差异必须能引用原文。
+ */
+export interface OfferEntry {
+  id: string;
+  company: string;
+  title?: string;
+  /** 月 base（K） */
+  baseMonthlyK: number;
+  /** 年终奖月数（如 3 个月 = 3） */
+  bonusMonths: number;
+  /** 股权 / 期权年折算（K/年，0 表示无） */
+  equityYearlyK: number;
+  /** 签字费（K，一次性，只计入第一年） */
+  signOnK: number;
+  /** 单程通勤（分钟） */
+  commuteMin: number;
+  /** 加班强度 1-5（5 = 常态 996） */
+  overtimeLevel: number;
+  /** 成长性 1-5（主观） */
+  growth: number;
+  /** 稳定性 1-5（主观） */
+  stability: number;
+  /** HR 口头承诺：原文 + 用户填的月薪（缺任一项即「无法核对」） */
+  claim?: { text: string; monthlyK: number | null };
+  /** 书面 offer：原文 + 用户填的月薪 */
+  written?: { text: string; monthlyK: number | null };
+  notes?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
+ * 投后跟进状态（P1-2，见 followup.ts）。
+ * 只记「用户做过什么」与「生成过什么草稿」，不记节奏本身 —— 节奏由 sentAt / lastDoneAt 现算，
+ * 避免把「今天算第几天」这种会把数据变脏的信息写进持久化。
+ */
+export interface FollowupState {
+  /** 用户点过「已跟进」的时间（节奏从这里重新起算） */
+  lastDoneAt?: number;
+  /** 用户明确「不再跟进」（永久出队） */
+  mutedAt?: number;
+  /** 已生成的追问草稿（同一节点只存一条，最多 3 条） */
+  drafts?: { day: number; text: string; at: number }[];
+}
+
 export interface PendingItem {
   id: string;
   runId?: string;
@@ -562,8 +688,27 @@ export interface PendingItem {
   progressStage?: ProgressStage;
   /** 求职流程进展最后一次更新时间（仅展示；手动清除时一并清空） */
   progressUpdatedAt?: number;
+  /**
+   * 结果时间线（P0-2）：`progressStage` 的**追加式流水**，记录每一步的发生时间与来源。
+   * 只增不改（同一阶段重复命中不重复追加），用于归因分析与「这一步是什么时候发生的」。
+   * 缺失 = 旧数据；读取一律走 outcome.ts 的 `outcomeTimeline()`（可与 progressStage 合成单事件）。
+   */
+  outcome?: OutcomeState;
   /** 已打开沟通窗口时间戳（工作台「点击立即沟通」后、尚未发送文字） */
   openedAt?: number;
+  /**
+   * 探活判定为「已关闭」的时间戳（P0-1，见 liveness.ts）。
+   * 与 status 的关系：判死即 `skipped`（不是 `failed`，不消耗配额/Token，可人工重置）。
+   * **不要**用 `status==='skipped'` 反推已关闭 —— 外部网申、已沟通过也会 skipped。
+   */
+  closedDetectedAt?: number;
+  /** 探活判定理由（如「页面提示「该职位已关闭」」），UI 与日志共用 */
+  closedReason?: string;
+  /**
+   * 投后跟进（P1-2）：只记用户动作与草稿。**本字段不驱动任何自动发送** ——
+   * 追问必须由用户自己确认后发出（项目红线：不替用户决定）。
+   */
+  followup?: FollowupState;
   /** 是否因风控（验证/封禁）被禁止重试 */
   riskBlocked?: boolean;
   /** 发送后未能确认「本次新增己方气泡」：证据不足，保留页面/标签交人工核对（不自动重发） */

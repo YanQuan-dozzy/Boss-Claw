@@ -27,6 +27,7 @@ import PlatformChip from '@/components/PlatformChip';
 import CompanyBizPanel from '@/components/CompanyBizPanel';
 import CompanyDueDiligencePanel from '@/components/CompanyDueDiligencePanel';
 import ProgressStageSelect from '@/components/ProgressStageSelect';
+import FollowupPanel from '@/components/FollowupPanel';
 import { ChevronDown } from '@/components/ChevronDown';
 import { LogConsole } from '@/components/LogConsole';
 import { rerankPending, promoteApprovedToQueue } from '@/lib/bossclaw/priority';
@@ -34,10 +35,15 @@ import { analyzeJob, resolveQueueMinScore } from '@/lib/bossclaw/matching';
 import { fitLevelLabel } from '@/lib/bossclaw/fitLevel';
 import { isLocationExcluded } from '@/lib/bossclaw/locationFilter';
 import { isCompanyExcluded } from '@/lib/bossclaw/companyFilter';
-import { MATCH_SCORE_COLOR } from '@/lib/bossclaw/statsAggregate';
+import { MATCH_SCORE_COLOR, formatDateTime } from '@/lib/bossclaw/statsAggregate';
 import { isJdKeywordExcluded } from '@/lib/bossclaw/jdKeywordFilter';
 import { checkJobExpiry, isExpiryFilterEnabled, PLATFORM_EXPIRY_DEFAULT } from '@/lib/bossclaw/jobExpiry';
+// 岗位探活（P0-1）：出队前置（零成本）+ 投递页就绪后真实页面探测，判死转 skipped 不消耗配额/Token
+import { judgeStoredLiveness, judgeLiveness, closedSkipPatch, isClosedJob, type LivenessVerdict } from '@/lib/bossclaw/liveness';
 import { makePendingItem, jobUrlKey, sameJobSoft } from '@/store/useDataStore';
+// P2-4 长列表窗口化：首屏只渲染前 N 张卡，滚到底自动增量
+import { useListWindow } from '@/lib/hooks';
+import { sliceWindow, windowLabel } from '@/lib/listWindow';
 import { checkBossLogin } from '@/lib/bossLogin';
 import { stageToPhase, taskStageMetaFor } from '@/lib/bossclaw/taskState';
 import { jobCardStatus, scoreChip, JOB_ACTION_TIPS } from '@/lib/bossclaw/statusMeta';
@@ -48,6 +54,8 @@ import { bizProfileTag } from '@/lib/bossclaw/companyProfile';
 import { dueDiligenceTag } from '@/lib/bossclaw/companyDueDiligence';
 import { meetsHrActivityFilter, HR_ACTIVITY_FILTER_LABEL } from '@/lib/bossclaw/hrActivity';
 import { detectInterviewMode } from '@/lib/bossclaw/interviewMode';
+// 岗位性质确定性过滤（P2-2）：外包 / 驻场 + 工作制度，fail-open（未说明一律放行）
+import { checkJobNature } from '@/lib/bossclaw/jobNatureFilter';
 import { detectWorkSchedule } from '@/lib/bossclaw/workSchedule';
 import { buildSearchQueue, type SearchQueueItem } from '@/lib/bossclaw/searchUrl';
 import { buildPlatformSearchQueue, bossCriteriaFromQueueItem, describePlatformCriteria, type PlatformSearchQueueItem } from '@/lib/bossclaw/platformUrls';
@@ -87,6 +95,10 @@ const STATUS_TAG: Record<string, { color: string; label: string }> = {
   skipped: { color: 'default', label: '已跳过' },
   ignored: { color: 'default', label: '已忽略' },
 };
+
+// 投递页「是否还在招」探针的超时（P0-1）。超时 = 没拿到证据 = 放行（fail-open），
+// 不能把探针失败当关闭，否则网络抖动会静默吃掉在招岗位。
+const LIVENESS_PROBE_TIMEOUT_MS = 4000;
 
 const isJobListUrl = (url: string): boolean => {
   try {
@@ -628,6 +640,15 @@ export default function Workbench() {
       }
     }
 
+    // 岗位性质过滤（P2-2）：外包 / 驻场、工作制度 —— 确定性规则、零 Token、只跳过不拦截后续流程
+    const natureM = checkJobNature(job, cfg);
+    if (natureM.excluded) {
+      addPendingItem({ id: runId, runId, job, status: 'skipped', createdAt: Date.now(), retryCount: 0, deliveryGreeting: '', error: natureM.reason });
+      addLog('info', `已跳过：${job.title || job.url}（${natureM.reason}；依据：${natureM.evidence}）`);
+      recomputeStats();
+      return;
+    }
+
     // 快路径：该岗位已入队，且旧卡完整、本次解析也完整且字段一致 → 立即提示已存在，
     // 跳过冗余的 AI 分析（避免重复消耗 LLM 调用与等待，也让「已存在」提醒即时可见）。
     if (dup) {
@@ -811,7 +832,12 @@ export default function Workbench() {
   const onRetry = (id: string) => {
     const item = pending.find((p) => p.id === id);
     if (item?.riskBlocked) { message.warning('该岗位曾触发平台风控拦截（验证/封禁），禁止重试，请人工核对'); return; }
-    updatePending(id, { status: 'pending', retryCount: (item?.retryCount || 0) + 1, error: '', riskBlocked: false, needsReview: false });
+    // 重置时一并清掉「探活判死」标记：用户既然主动重试，就应该重新走一遍判定，
+    // 而不是顶着 closedDetectedAt 直接被下次出队再判死一次。
+    updatePending(id, {
+      status: 'pending', retryCount: (item?.retryCount || 0) + 1, error: '',
+      riskBlocked: false, needsReview: false, closedDetectedAt: undefined, closedReason: undefined,
+    });
     addLog('info', '已重置该岗位，可重新分析/投递');
   };
 
@@ -1111,6 +1137,12 @@ export default function Workbench() {
         addSkipLogOnce('info', `跳过「${job?.title || '岗位'}」（面试方式与设定冲突）`);
         return false;
       }
+    }
+    // 岗位性质过滤（P2-2）：与「加入任务」同口径（checkJobNature 唯一权威）
+    const natureC = checkJobNature(job, cfg);
+    if (natureC.excluded) {
+      addSkipLogOnce('info', `跳过「${job?.title || '岗位'}」（${natureC.reason}；依据：${natureC.evidence}）`);
+      return false;
     }
     const meta: JobMeta = { ...job, url, jobId, interviewMode: detectInterviewMode(job) };
     try {
@@ -2052,6 +2084,47 @@ export default function Workbench() {
   // 收进各自的 try/finally，把原先单函数 340 行 / 31 个 return 分散到函数边界（H8）。----
 
   /** 通道 A：非 BOSS 平台 DOM 投递（猎聘/智联/51Job；新建对应平台标签页） */
+  /* ===== 岗位探活（P0-1）：判死收口与真实页面探针 ===== */
+
+  /**
+   * 判死收口：转 `skipped`（**不是 failed**）+ 记 `closedDetectedAt`，
+   * 关掉本次标签后继续队列 —— 已关闭的岗位不该占失败数、不该重试、不该消耗配额。
+   */
+  const skipClosedJob = (candidate: PendingItem, verdict: LivenessVerdict, tabId?: string) => {
+    updatePending(candidate.id, closedSkipPatch(verdict));
+    addLog('warn', `岗位已关闭，跳过：${candidate.job?.title || '岗位'}（${verdict.reason}）`);
+    if (tabId) webviewApi.current?.closeTab(tabId);
+    if (activeTabRef.current && (!tabId || activeTabRef.current === tabId)) activeTabRef.current = null;    setApplyStage(null);
+    recomputeStats();
+    if (useAppStore.getState().autoAssist) requestRunNext();
+  };
+
+  /**
+   * 真实页面探活：投递页已就绪后读一次正文（复用 page-read 通道，**不额外发请求**）。
+   *
+   * ⚠️ fail-open 是硬约束：通道异常 / 超时 / 结构不认识一律按「没证据」放行。
+   * 只有页面自己说「该职位已关闭」或「详情页被跳回列表页」才判死。
+   */
+  const probeTabLiveness = async (tabId: string, candidate: PendingItem): Promise<LivenessVerdict> => {
+    const alive: LivenessVerdict = { dead: false, reason: '', signal: null, evidence: '' };
+    try {
+      const info = await Promise.race([
+        Promise.resolve(webviewApi.current?.readPage?.(tabId)),
+        new Promise((resolve) => setTimeout(() => resolve(null), LIVENESS_PROBE_TIMEOUT_MS)),
+      ]) as any;
+      if (!info || info.error) return alive;
+      const text = [info.title, info.bodyText].filter(Boolean).join('\n');
+      return judgeLiveness({
+        text,
+        url: candidate.job?.url,
+        finalUrl: info.url,
+        platform: candidate.job?.platform,
+      });
+    } catch {
+      return alive;
+    }
+  };
+
   const deliverNonBoss = async (candidate: PendingItem, url: string): Promise<void> => {
     const pf = String(candidate.job?.platform || 'boss') as JobPlatform;
     // 猎聘 chat 口径：必须把该岗位**最新**招呼语传入聊天发送流程（发送成功以「新增本人文字气泡」为准）。
@@ -2295,7 +2368,7 @@ export default function Workbench() {
     // 单线性等待 DOM 投递终态：runNext 在此挂起，终态由 handleApplyStage 回写 domWaitRef，
     // 避免 fire-and-forget 造成 runNext 反复重入、打开多个标签页并重复刷日志。
     const domTitle = candidate.job?.title || '岗位';
-    let domResult: { mode: 'success' | 'risk' | 'failed' | 'skip' | 'timeout' | 'continue_chat' | 'aborted'; payload: any; tabId?: string } = { mode: 'failed', payload: { error: 'DOM 沟通投递未返回终态' } };
+    let domResult: { mode: 'success' | 'risk' | 'failed' | 'skip' | 'timeout' | 'continue_chat' | 'aborted' | 'closed'; payload: any; tabId?: string } = { mode: 'failed', payload: { error: 'DOM 沟通投递未返回终态' } };
     deliveryInFlightRef.current = true;
     try {
       domResult = await new Promise<typeof domResult>((resolve) => {
@@ -2351,6 +2424,13 @@ export default function Workbench() {
             return;
           }
           if (!webviewApi.current) return;
+          // P0-1 探活（第二档，真实页面）：页面已就绪、节流也已等满，读一次正文确认岗位还在。
+          // 放在「点击」之前 —— 时序不变，也不额外开页面（复用当前标签）；探针失败一律放行。
+          const pageLive = await probeTabLiveness(domTab, candidate);
+          if (pageLive.dead) {
+            settle('closed', { reason: pageLive.reason, liveness: pageLive }, domTab);
+            return;
+          }
           sendOnce();
           // 「继续沟通/立即沟通」的沟通入口常整页跳转到聊天页（app.zhipin.com / /web/geek/chat），导航会使 preload 重注入、
           // 原 domApply 被中断 → 只发了 BOSS 系统招呼而 AI 招呼没写进去。检测到已跳到聊天页且新 preload 就绪后，
@@ -2409,6 +2489,18 @@ export default function Workbench() {
       setApplyStage(null);
       recomputeStats();
       if (useAppStore.getState().autoAssist) requestRunNext();
+      return;
+    }
+    if (domResult.mode === 'closed') {
+      // P0-1：页面明确说岗位已关闭（或详情页被跳回列表页）→ 记 closedDetectedAt、转 skipped，
+      // 不计失败、不重试、不消耗配额。evidence 写进日志便于用户复核平台是否误判。
+      const liveness: LivenessVerdict = domResult.payload?.liveness || {
+        dead: true,
+        reason: String(domResult.payload?.reason || '岗位已关闭'),
+        signal: 'text',
+        evidence: '',
+      };
+      skipClosedJob(candidate, liveness, domResult.tabId);
       return;
     }
     if (domResult.mode === 'continue_chat') {
@@ -2482,6 +2574,12 @@ export default function Workbench() {
     addLog('info', `按匹配优先级投递：${candidate.job?.title || '岗位'}（AI ${candidate.analysis?.score || 0} 分）`);
     const url = String(candidate.job?.url || '').trim();
     if (!url) { pauseAssist('岗位缺少详情链接，无法投递'); return; }
+
+    // P0-1 探活（第一档，零成本）：只用已入库的标题 / 卡片文本判一次。
+    // 命中明确关闭证据就不开页面 —— 不消耗配额、不消耗 Token，也不计入失败。
+    // 注意 judgeStoredLiveness 刻意不读 JD 正文（散文会误杀），见 liveness.ts 口径 2。
+    const storedLive = judgeStoredLiveness(candidate.job);
+    if (storedLive.dead) { skipClosedJob(candidate, storedLive); return; }
 
     // 预检（冷却/每日上限）：不通过就别白开页面。
     // 岗位间隔节流不在这里等 —— 已挪到打开标签页之后，与页面加载并行（见各通道函数内）。
@@ -2724,6 +2822,13 @@ export default function Workbench() {
     const base = filter === 'all' ? activeAll : rankedAll.filter((p) => p.status === filter);
     return showIgnored ? base : base.filter((p) => !isHiddenStatus(p.status));
   }, [activeAll, rankedAll, filter, showIgnored]);
+
+  // P2-4 长列表窗口化：`ranked` 可达上千条，全量 `.map` 直出会让首屏与筛选切换都卡。
+  // 取舍见 `lib/listWindow.ts` 头注释：不用虚拟滚动库（卡片高度可变，固定行高必然跳动），
+  // 改为「首屏 20 张 + 滚到底自动增量」，用户不滚就只有 20 张 DOM。
+  const listSource = useMemo(() => (jobsExpanded ? ranked : ranked.slice(0, 5)), [ranked, jobsExpanded]);
+  const listWindow = useListWindow(listSource.length, `${filter}|${showIgnored}|${jobsExpanded}`);
+  const visibleJobs = useMemo(() => sliceWindow(listSource, listWindow.shown), [listSource, listWindow.shown]);
 
   // 标签数字与各自列表同源：全部 = 未投递总数；其余 = 对应状态总数（含已投递）
   const visibleAllCount = showIgnored ? activeAll.length : activeAll.filter((p) => !isHiddenStatus(p.status)).length;
@@ -3128,6 +3233,10 @@ export default function Workbench() {
           )}
         </Card>
 
+        {/* 投后跟进（P1-2）：只展示与出草稿，**不发送**（追问必须用户人工确认后自己发）。
+            无待跟进岗位时组件内部渲染空态，不额外占位。 */}
+        <FollowupPanel />
+
         {/* 子模块：岗位筛选区（Segmented 过滤器 + 显示已忽略/跳过） */}
         <div className="wb-filter-section">
           <Segmented
@@ -3186,9 +3295,11 @@ export default function Workbench() {
             </div>
           ) : (
             <>
-              {(jobsExpanded ? ranked : ranked.slice(0, 5)).map((p: PendingItem) => {
+              {visibleJobs.map((p: PendingItem) => {
                 const chip = scoreChip(p.analysis?.score);
-                const st = STATUS_TAG[p.status] || { color: 'default', label: p.status };
+                const st = isClosedJob(p)
+                  ? { color: 'default', label: '已关闭' }
+                  : STATUS_TAG[p.status] || { color: 'default', label: p.status };
                 const dd = dueDiligenceTag(p.job?.dueDiligence);
                 const isPending = p.status === 'pending';
                 const isExpanded = expandedIds.has(p.id);
@@ -3293,7 +3404,13 @@ export default function Workbench() {
                           <Tag color="orange" style={{ margin: 0, flex: '0 0 auto' }}>需人工核对</Tag>
                         </Tooltip>
                       )}
-                      <Tag color={st.color} style={{ margin: 0, flex: '0 0 auto' }}>{st.label}</Tag>
+                      {isClosedJob(p) ? (
+                        <Tooltip title={`探活判定：${p.closedReason || '岗位已关闭'}（${formatDateTime(p.closedDetectedAt as number)}）。不计失败、不消耗投递配额、不会自动重试；若确认仍在招，可删除该记录后重新「加入任务」。`}>
+                          <Tag style={{ margin: 0, flex: '0 0 auto' }}>已关闭</Tag>
+                        </Tooltip>
+                      ) : (
+                        <Tag color={st.color} style={{ margin: 0, flex: '0 0 auto' }}>{st.label}</Tag>
+                      )}
                     </div>
                     {isExpanded && (
                       <div className="job-body" onClick={(e) => e.stopPropagation()}>
@@ -3301,7 +3418,7 @@ export default function Workbench() {
                         {(p.status === 'sent' || p.progressStage) && (
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 0 8px' }}>
                             <span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>求职进展</span>
-                            <ProgressStageSelect value={p.progressStage} onChange={(patch) => updatePending(p.id, patch)} />
+                            <ProgressStageSelect item={p} onChange={(patch) => updatePending(p.id, patch)} />
                           </div>
                         )}
                         {p.analysis?.reason && <div className="job-reason">{p.analysis.reason}</div>}
@@ -3412,6 +3529,15 @@ export default function Workbench() {
                   </div>
                 );
               })}
+              {/* P2-4：窗口化哨兵 —— 进入可视区（含 600px 预加载边距）自动追加 20 张；
+                  环境没有 IntersectionObserver 时这行同时是「显示更多」的兜底按钮 */}
+              {jobsExpanded && listWindow.hasMore && (
+                <div ref={listWindow.sentinelRef} className="job-expand-bar" style={{ padding: '4px 0' }}>
+                  <Button size="small" type="link" onClick={listWindow.grow}>
+                    {windowLabel(listWindow.shown, listWindow.total)} · 显示更多
+                  </Button>
+                </div>
+              )}
               {ranked.length > 5 && (
                 <div className="job-expand-bar">
                   <Button size="small" type="link" onClick={() => setJobsExpanded((v) => !v)}>

@@ -7,6 +7,13 @@ import {
   subscribePersistHealth,
   type PersistFailureInfo,
 } from './persistSafe';
+import {
+  LIST_WINDOW_INITIAL,
+  LIST_WINDOW_STEP,
+  hasMore as windowHasMore,
+  initialCount,
+  nextCount,
+} from './listWindow';
 
 /**
  * 浅比较两个值是否相等。
@@ -168,4 +175,54 @@ export function useDebouncedCallback<T extends (...args: any[]) => any>(fn: T, d
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => fnRef.current(...args), delayMs);
   }, [delayMs]);
+}
+
+/**
+ * 长列表窗口化（P2-4）：首屏只渲染 `initial` 条，滚到底部哨兵处自动追加 `step` 条。
+ *
+ * @param total    列表总条数
+ * @param resetKey 筛选 / 排序 / 展开态等「应该回到第一屏」的键；变化即重置窗口
+ *
+ * 环境没有 `IntersectionObserver`（老内核 / 测试环境）时不做自动增量，
+ * 由调用方渲染的「显示更多」按钮走 `grow()` 兜底 —— 功能不依赖某个 API 是否存在。
+ */
+export function useListWindow(
+  total: number,
+  resetKey: string | number,
+  initial: number = LIST_WINDOW_INITIAL,
+  step: number = LIST_WINDOW_STEP
+) {
+  const [count, setCount] = useState(() => initialCount(total, initial));
+  // 筛选 / 排序 / 展开态变化 → 回到第一屏（否则筛完只剩 3 条却仍记着 200 的窗口）
+  useEffect(() => {
+    setCount(initialCount(total, initial));
+    // total 不进依赖：新增岗位不该把用户正在滚的位置打回顶部
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetKey, initial]);
+
+  const grow = useCallback(() => setCount((c) => nextCount(c, total, step)), [total, step]);
+
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || !windowHasMore(count, total)) return;
+    if (typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) setCount((c) => nextCount(c, total, step));
+      },
+      // 预加载边距：离底部还有 600px 就开始追加，滚动手感上没有「等待」
+      { rootMargin: '600px 0px' }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [count, total, step]);
+
+  return {
+    shown: Math.min(count, Math.max(0, total)),
+    total: Math.max(0, total),
+    hasMore: windowHasMore(count, total),
+    grow,
+    sentinelRef,
+  };
 }

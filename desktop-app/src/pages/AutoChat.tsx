@@ -45,6 +45,9 @@ import { cleanTitle, cleanSalary, formatMetaLine } from '@/lib/bossclaw/jobDispl
 import { getErrorMessage } from '@/lib/bossclaw/helpers';
 import { PLATFORM_META, PLATFORM_IDS, platformLabel, platformEnabled, sortedEnabledPlatforms, type JobPlatform } from '@/lib/bossclaw/platforms';
 import type { PendingItem, ImageResume } from '@/lib/bossclaw/types';
+// P2-4 长列表窗口化：已沟通岗位可累积上千条，首屏只渲染前 N 张、滚到底自动增量
+import { useListWindow } from '@/lib/hooks';
+import { sliceWindow, windowLabel } from '@/lib/listWindow';
 import { EmptyState } from '@/components/feedback';
 import { ChatLogPanel } from '@/components/ChatLogPanel';
 import PlatformChip from '@/components/PlatformChip';
@@ -205,6 +208,14 @@ export default function AutoChat() {
       .filter((p) => ['pending', 'approved', 'approved_queue', 'opened', 'failed', 'sent'].includes(p.status))
       .filter((p) => showSent || p.status !== 'sent');
   }, [pending, config, showSent]);
+
+  // P2-4 窗口化：已沟通（sent）长期累积可到上千条，全量挂载会让本卡滚动明显掉帧。
+  // 口径与工作台一致（lib/listWindow.ts）；哨兵在卡内滚动容器里，滚到底才触发。
+  const queueWindow = useListWindow(queueItems.length, showSent ? 'sent-on' : 'sent-off');
+  const visibleQueueItems = useMemo(
+    () => sliceWindow(queueItems, queueWindow.shown),
+    [queueItems, queueWindow.shown]
+  );
 
   const batchQueue = useMemo(() => {
     // 与后台引擎分工：本控制台只处理「已批准待沟通(approved)」与「已打开未发打招呼语(opened)」；
@@ -540,7 +551,7 @@ export default function AutoChat() {
               <>
                 {/* 卡片撑满列高、队列在卡内滚动（可视条数随窗口自适应，不写死张数） */}
                 <div ref={queueScrollRef} className="wb-jobs autochat-queue-scroll">
-                  {queueItems.map((p: PendingItem) => {
+                  {visibleQueueItems.map((p: PendingItem) => {
                     const st = STATUS_TAG[p.status] || { color: 'default', label: p.status };
                     const isActive = p.id === activeChatId
                       || (!!watchActiveId && [p.job?.recruiterName, p.job?.company]
@@ -575,7 +586,7 @@ export default function AutoChat() {
                           {(p.status === 'sent' || p.progressStage) && (
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                               <span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>求职进展</span>
-                              <ProgressStageSelect value={p.progressStage} onChange={(patch) => updatePending(p.id, patch)} />
+                              <ProgressStageSelect item={p} onChange={(patch) => updatePending(p.id, patch)} />
                             </div>
                           )}
                           <div className="job-greeting-label" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
@@ -660,6 +671,14 @@ export default function AutoChat() {
                       </div>
                     );
                   })}
+                  {/* P2-4：窗口化哨兵 + 兜底按钮（滚到底自动追加，不依赖滚动行为） */}
+                  {queueWindow.hasMore && (
+                    <div ref={queueWindow.sentinelRef} className="autochat-queue-more">
+                      <Button size="small" type="link" onClick={queueWindow.grow}>
+                        {windowLabel(queueWindow.shown, queueWindow.total)} · 显示更多
+                      </Button>
+                    </div>
+                  )}
                 </div>
 
                 {/* 仅当列表真的溢出（还有看不到的岗位）时才提示可滚动 */}

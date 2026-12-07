@@ -42,6 +42,21 @@ const RUNTIME_POLL_MS = 300;
 const MAIN_ACTIONS = new Set(['focusWindow', 'reloadRenderer', 'openDevTools', 'screenshot', 'windowState', 'minimize', 'maximize']);
 
 /**
+ * 主进程侧动作的能力描述（P1-6）。
+ * 渲染层动作的 spec 在 `src/lib/controlSchema.ts`（唯一真源）；这里的 7 个动作由主进程实现，
+ * 描述自然就近声明 —— 两处都进 GET /schema，外部 agent 拿到的是一份完整清单。
+ */
+const MAIN_ACTION_SPECS = {
+  focusWindow: { action: 'focusWindow', risk: 'write', summary: '聚焦 / 唤起主窗口' },
+  minimize: { action: 'minimize', risk: 'write', summary: '最小化主窗口' },
+  maximize: { action: 'maximize', risk: 'write', summary: '最大化 / 还原主窗口' },
+  windowState: { action: 'windowState', risk: 'read', summary: '读取窗口状态（尺寸 / 是否最小化 / 是否聚焦）' },
+  reloadRenderer: { action: 'reloadRenderer', risk: 'write', summary: '重载渲染层（会中断当前页面操作）' },
+  openDevTools: { action: 'openDevTools', risk: 'write', summary: '打开开发者工具' },
+  screenshot: { action: 'screenshot', risk: 'read', summary: '截取主窗口画面（返回 base64 PNG，可选落盘）' },
+};
+
+/**
  * 控制桥开启判定。
  *
  * 支持两种方式，**显式关闭优先**：
@@ -123,6 +138,36 @@ function startControlBridge({ app, getWindow, log = () => {} }) {
     const b = Buffer.from(String(given || ''));
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   };
+
+  // ===== P1-6：能力描述（schema）缓存与敏感动作开关 =====
+  // schema 的唯一真源在渲染层（src/lib/controlSchema.ts），主进程不复制一份风险表 ——
+  // 复制就会漂移。首次用到时取一次并缓存；渲染层不可用时**不阻塞**动作（fail-open）。
+  let schemaCache = null;
+  async function getSchema() {
+    if (schemaCache) return schemaCache;
+    try {
+      const out = await rendererDispatch({ action: 'schema' });
+      const base = (out && out.next) || null;
+      if (!base) { schemaCache = null; return null; }
+      const actions = [...(base.actions || []), ...Object.values(MAIN_ACTION_SPECS)];
+      const risks = { read: 0, write: 0, sensitive: 0 };
+      for (const a of actions) if (a && risks[a.risk] !== undefined) risks[a.risk] += 1;
+      schemaCache = {
+        ...base,
+        actions,
+        risks,
+        layers: { renderer: (base.actions || []).length, main: Object.keys(MAIN_ACTION_SPECS).length },
+      };
+    } catch {
+      schemaCache = null;
+    }
+    return schemaCache;
+  }
+  /**
+   * `sensitive`（会真实发送消息 / 驱动页面控件 / 启动投递引擎）的全局开关。
+   * 默认放行以保持旧客户端兼容；需要「只能只读」时设 BOSSCLAW_CONTROL_DENY_SENSITIVE=1。
+   */
+  const denySensitive = String(process.env.BOSSCLAW_CONTROL_DENY_SENSITIVE || '') === '1';
   try {
     infoFile = path.join(app.getPath('userData'), 'control-bridge.json');
   } catch {
@@ -270,7 +315,28 @@ function startControlBridge({ app, getWindow, log = () => {} }) {
 
       // L-5：常量时间比较（勿改回 `!==`，那会引入时序侧信道）
       if (!tokenMatches(req.headers['x-bossclaw-token'])) {
-        return sendJson(401, { ok: false, error: 'token 无效' });
+        return sendJson(401, {
+          ok: false,
+          code: 'AUTH',
+          error: 'token 无效',
+          message: 'token 无效',
+          hint: '控制桥 token 写在主进程 userData/control-bridge.json；MCP 会自动读取，勿手写。',
+        });
+      }
+
+      // P1-6：能力描述 —— 外部 agent 先问「能做什么」，不必读文档猜
+      if (route === '/schema' && req.method === 'GET') {
+        const schema = await getSchema();
+        if (!schema) {
+          return sendJson(503, {
+            ok: false,
+            code: 'INTERNAL',
+            error: '渲染层能力描述不可用',
+            message: '渲染层能力描述不可用',
+            hint: '确认应用已完成加载（渲染层控制运行时未安装时，取 schema 会超时）。',
+          });
+        }
+        return sendJson(200, { ok: true, at: Date.now(), schema });
       }
 
       if (route === '/state' && req.method === 'GET') {
@@ -290,26 +356,97 @@ function startControlBridge({ app, getWindow, log = () => {} }) {
         try {
           body = raw ? JSON.parse(raw) : {};
         } catch (e) {
-          return sendJson(400, { ok: false, error: `请求体不是合法 JSON：${e.message}` });
+          return sendJson(400, {
+            ok: false,
+            code: 'BAD_REQUEST',
+            error: `请求体不是合法 JSON：${e.message}`,
+            message: '请求体不是合法 JSON',
+            hint: '请求体必须是一个 JSON 对象，形如 {"action":"state","params":{}}。',
+          });
         }
         const action = String(body.action || '');
         const params = body.params && typeof body.params === 'object' ? body.params : {};
-        if (!action) return sendJson(400, { ok: false, error: '缺少 action' });
+        if (!action) {
+          return sendJson(400, {
+            ok: false,
+            code: 'BAD_REQUEST',
+            error: '缺少 action',
+            message: '缺少 action',
+            hint: '调用 GET /schema 查看全部可用动作。',
+          });
+        }
+        // 敏感动作封禁（P1-6）：只在显式开启开关时生效，保证旧客户端行为不变
+        const schema = await getSchema();
+        const spec = schema && Array.isArray(schema.actions)
+          ? schema.actions.find((a) => a && a.action === action)
+          : null;
+        if (denySensitive && spec && spec.risk === 'sensitive') {
+          log('warn', 'control bridge blocked sensitive action', { action });
+          return sendJson(403, {
+            ok: false,
+            applied: false,
+            code: 'BLOCKED',
+            action,
+            risk: 'sensitive',
+            error: `动作 ${action} 属于敏感动作（可能真实发送消息 / 驱动页面），当前已通过 BOSSCLAW_CONTROL_DENY_SENSITIVE 封禁`,
+            message: '敏感动作已封禁',
+            hint: '去掉 BOSSCLAW_CONTROL_DENY_SENSITIVE 或设为 0 后重启应用即可恢复；只读能力不受影响。',
+          });
+        }
         try {
           const result = MAIN_ACTIONS.has(action) ? await runMainAction(action, params) : await rendererDispatch({ action, params });
           const image = result && result.__image;
           if (result && result.__image) delete result.__image;
-          log('info', 'control bridge action', { action, applied: !!result?.applied });
-          return sendJson(200, { ok: true, ...(result || {}), ...(image ? { image } : {}) });
+          log('info', 'control bridge action', { action, applied: !!result?.applied, risk: result?.risk || spec?.risk });
+          // 失败的动作（applied:false）保持 HTTP 200 以兼容旧客户端，但补上结构化 code/hint
+          if (result && result.applied === false) {
+            return sendJson(200, {
+              ok: false,
+              code: result.code || 'BAD_REQUEST',
+              message: result.message || '动作未生效',
+              error: result.message || '动作未生效',
+              hint: result.hint || '可用 GET /schema 核对参数；或查看应用内运行日志。',
+              risk: result.risk || spec?.risk,
+              action,
+              ...result,
+            });
+          }
+          return sendJson(200, {
+            ok: true,
+            ...(result || {}),
+            risk: result?.risk || spec?.risk,
+            ...(image ? { image } : {}),
+          });
         } catch (e) {
           log('warn', 'control bridge action failed', { action, error: String(e?.message || e) });
-          return sendJson(400, { ok: false, applied: false, error: String(e?.message || e), action });
+          return sendJson(500, {
+            ok: false,
+            applied: false,
+            code: 'INTERNAL',
+            error: String(e?.message || e),
+            message: '动作执行异常',
+            hint: '多为渲染层未就绪或页面异常；应用内运行日志有完整栈。',
+            risk: spec?.risk,
+            action,
+          });
         }
       }
 
-      return sendJson(404, { ok: false, error: `未知路由 ${route}` });
+      return sendJson(404, {
+        ok: false,
+        code: 'NOT_SUPPORTED',
+        error: `未知路由 ${route}`,
+        message: '未知路由',
+        hint: '可用路由：GET /health、GET /schema、GET /state、POST /action。',
+      });
     } catch (e) {
-      return sendJson(500, { ok: false, error: String(e?.message || e) });
+      return sendJson(500, {
+        ok: false,
+        code: 'INTERNAL',
+        error: String(e?.message || e),
+        message: '控制桥内部异常',
+        hint: '请把该响应与应用日志一并反馈。',
+      });
     }
   });
 
