@@ -23,7 +23,7 @@ import {
   getLatestPersistSnapshot,
   onPersistFailure,
 } from './persistSafe';
-import { BACKUP_KEYS, mergeLegacyResumeIntoQueueText, stripResumeFromLegacyDataText } from './storage'; // P2-03：备份键清单收敛到 storage.ts 登记表
+import { BACKUP_KEYS, mergeLegacyResumeIntoQueueText, stripResumeFromLegacyDataText } from './storage'; // 备份键清单收敛到 storage.ts 登记表
 import { isQueueFileMode } from './bossclaw/queueMode';
 import {
   QUEUE_STORE_KEY,
@@ -103,7 +103,7 @@ function epochKeys(): string[] {
  * 每 FULL_CHECK_EVERY 次快路径跳过后强制一次全量复核（兜底 persist 之外对 localStorage 的直写）。
  * force=true（设置页「立即备份」）跳过全部快路径与复核计数，始终全量执行。
  *
- * ⚠️ 并发串行化（审查 #29）：函数体内含 `await`（IPC 写盘），而调用点有两类 —— 5 分钟心跳的
+ * ⚠️ 并发串行化：函数体内含 `await`（IPC 写盘），而调用点有两类 —— 5 分钟心跳的
  * idle 回调与设置页「立即备份」；两者可能重叠，重叠时两个写盘会各自收集/拼接并先后落到**同一个**
  * 备份文件上（主进程侧原用固定 `.tmp` 名 + rename），最坏结果是两次写交叉、备份文件内容错乱。
  * 这里用一条 Promise 链把调用排成队列（不做「在飞就提前返回」，否则用户点「立即备份」会被
@@ -137,7 +137,7 @@ async function doWriteLocalBackup(force = false): Promise<{ wrote: boolean; erro
       }
     }
     skipChecks = 0;
-    // P2-07：采集 bundle 的**同一时刻**快照各 key 写代数——基线必须锚定「采集时」而非「写盘后」。
+    // 采集 bundle 的**同一时刻**快照各 key 写代数——基线必须锚定「采集时」而非「写盘后」。
     // 旧实现：写盘返回后才读 epoch，而写盘期间（T2→T4）可能已有新变更，导致该变更被误标为
     // 「已备份」（实际落盘的是旧值 V），下一轮快路径判定 clean 跳过 → 漏备份最多 4 个心跳周期。
     const epochSnapshot = new Map(epochKeys().map((k) => [k, persistDirtyEpoch(k)]));
@@ -169,7 +169,7 @@ export async function restoreFromLocalBackup(): Promise<{ restored: boolean; err
   try {
     const r = await electronApi.backup.read();
     if (!r.ok || !r.bundle || !r.bundle.keys) return { restored: false, error: r.error || '未找到本地备份文件' };
-    // P30：恢复前丢弃 persist 防抖窗口内残留的待写值——否则恢复写回的 localStorage 会被
+    // 恢复前丢弃 persist 防抖窗口内残留的待写值——否则恢复写回的 localStorage 会被
     // 窗口内旧状态在 reload 前的 pagehide flush 覆盖，造成「恢复无效」
     discardPendingPersistWrites();
     // 只统计「真正写回有效数据」的键：备份值非 null 且与 localStorage 现值不同（缺失/不一致）。
@@ -184,7 +184,7 @@ export async function restoreFromLocalBackup(): Promise<{ restored: boolean; err
     // 一份被篡改/损坏的备份文件可写入任意键（如注入伪造的配置/数据键）。
     const allowed = new Set<string>(BACKUP_KEYS);
     let legacyQueueText: string | null = null;
-    // P3：旧备份的简历在 bossclaw-data 里，队列虚拟键（v1）没有 resume 字段
+    // 旧备份的简历在 bossclaw-data 里，队列虚拟键（v1）没有 resume 字段
     const legacyDataText = typeof r.bundle.keys['bossclaw-data'] === 'string' ? r.bundle.keys['bossclaw-data'] : null;
     let queueRestoredFromBundle = false;
     for (const [k, v] of Object.entries(r.bundle.keys)) {
@@ -214,7 +214,7 @@ export async function restoreFromLocalBackup(): Promise<{ restored: boolean; err
         } else if (typeof v !== 'string') {
           continue; // 非字符串值一律忽略
         } else {
-          // P3：文件模式下简历已并入 resume.json，bossclaw-data 里的旧简历字段剥离后再写回
+          // 文件模式下简历已并入 resume.json，bossclaw-data 里的旧简历字段剥离后再写回
           const next = k === 'bossclaw-data' && isQueueFileMode() ? stripResumeFromLegacyDataText(v) : v;
           if (localStorage.getItem(k) !== next) {
             localStorage.setItem(k, next);
@@ -225,7 +225,7 @@ export async function restoreFromLocalBackup(): Promise<{ restored: boolean; err
         failedKeys.push(k); // 单个键恢复失败：记录后继续处理其余键
       }
     }
-    // P3：备份里没有队列键、但有旧简历 → 用当前队列 + 备份简历重写一次
+    // 备份里没有队列键、但有旧简历 → 用当前队列 + 备份简历重写一次
     if (isQueueFileMode() && !queueRestoredFromBundle && legacyDataText) {
       try {
         const snap = getQueueSnapshotText();
@@ -249,7 +249,7 @@ export async function restoreFromLocalBackup(): Promise<{ restored: boolean; err
           pending: Array.isArray(q.pending) ? q.pending : [],
           qualifiedExports: q.qualifiedExports && typeof q.qualifiedExports === 'object' ? q.qualifiedExports : {},
         };
-        // P3：v2 队列载荷里的简历要并回 bossclaw-data（回滚模式只读这个键）
+        // v2 队列载荷里的简历要并回 bossclaw-data（回滚模式只读这个键）
         if (typeof q.resumeText === 'string') legacy.state.resumeText = q.resumeText;
         if (typeof q.resumeFileName === 'string') legacy.state.resumeFileName = q.resumeFileName;
         if (Array.isArray(q.imageResumes)) legacy.state.imageResumes = q.imageResumes;

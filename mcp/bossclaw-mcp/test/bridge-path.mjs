@@ -1,4 +1,4 @@
-// 桥信息文件路径解析断言（审查 #66 / 批次 10）
+// 桥信息文件路径解析断言（批次 10）
 // ---------------------------------------------------------------------------
 // 背景：应用侧 electron/control-bridge.cjs 在 `app.getPath('userData')` 抛错时会把
 //       info 文件**改写到 os.tmpdir()**；MCP 侧若只认 `<userData>/control-bridge.json`，

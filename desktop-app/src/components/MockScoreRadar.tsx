@@ -48,7 +48,7 @@ export default function MockScoreRadar({ dims, prev, size = 248, style }: Props)
 
   /**
    * 上一场在某一轴上的比例；**N/A 返回 null**（而不是 0）。
-   * 审查 2026-10-21 B-6：原实现把 N/A 交给 ratioOf → 0，上一场某维无分会把虚线轮廓
+   * 原实现把 N/A 交给 ratioOf → 0，上一场某维无分会把虚线轮廓
    * 拽到圆心，视觉上等于「这一维上次是 0 分」，与下方「N/A 不代表 0 分」的口径自相矛盾。
    * 现在 N/A 的轴不参与虚线，改为断开（见下方分段绘制）。
    */

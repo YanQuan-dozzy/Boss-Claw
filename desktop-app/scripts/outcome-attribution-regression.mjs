@@ -1,4 +1,4 @@
-// outcome-attribution-regression.mjs —— 结果回收时间线 + 投递归因（P0-2）回归断言
+// outcome-attribution-regression.mjs —— 结果回收时间线 + 投递归因回归断言
 //
 // 为什么需要它：
 //   · 时间线是「只增不改」的流水，一旦某处误用覆盖写，历史就**永久**丢了（没有第二条来源）；

@@ -91,6 +91,7 @@ body {
   --z-header: 100;    /* 固定顶栏 / 标题栏 */
   --z-overlay: 1000;  /* 全局浮层：自定义右键菜单、Tooltip */
   --z-tooltip-top: 1200; /* 标题栏内下弹提示（需高于 header 且不被裁剪） */
+  --z-trace: 2000;    /* 采样回放覆盖层：唯一需要盖住一切（含 Tooltip）的层级 */
 
   /* 滚动条（中性灰，深浅两套分别取值） */
   --scrollbar: rgba(100, 116, 139, 0.35);
@@ -2856,6 +2857,95 @@ html[data-theme='dark'] .direction-tag {
   gap: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
+}
+
+/* ===== 搜索 / 组合筛选 / 排序 / 多选 / 星标 / 备注 ===== */
+.wb-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+}
+
+.wb-batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--hover-bg);
+  font-size: 12px;
+}
+.wb-batch-bar__spacer { flex: 1 1 auto; }
+
+.job-select {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  padding-right: 2px;
+}
+
+.job-star-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  color: var(--fg-subtle, #9aa4b2);
+  cursor: pointer;
+  border-radius: 4px;
+  font-size: 12px;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+.job-star-btn:hover { background: var(--hover-bg); color: #d48806; }
+/* 已加星标：实心金星常驻（与 hover 同色，避免两种黄） */
+.job-star-btn.is-on { color: #d48806; }
+
+.job-note-editor {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 0 8px;
+}
+.job-note-editor__label {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--fg-subtle);
+  line-height: 22px;
+}
+.job-note-editor .ant-input { font-size: 12px; }
+
+/* 待核实区块：灰底 + 橙色标签，强调「需要人看一眼」，但不喧宾夺主 */
+.job-review {
+  margin: 6px 0 2px;
+  padding: 8px 10px;
+  border: 1px solid rgba(212, 136, 6, 0.35);
+  border-radius: 8px;
+  background: rgba(212, 136, 6, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.job-review__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 失败诊断摘要：一行灰字 + 复制入口，不抢错误信息的视觉权重 */
+.job-diag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 2px 0 4px;
 }
 
 /* 「显示已忽略/跳过」= 通栏开关切换按钮（对齐卡片宽度，与下方按钮组同宽）
@@ -7377,8 +7467,6 @@ html[data-theme='dark'] .skill-chip-gap:hover {
 .mi-clone-item__main { min-width: 0; }
 .mi-clone-item__name { font-size: 13px; font-weight: 600; }
 .mi-clone-item__meta { font-size: 11px; color: var(--fg-subtle); margin-top: 1px; }
-
-
 
 /* ============================================================
    模型管理（设置 → AI / LLM 配置）

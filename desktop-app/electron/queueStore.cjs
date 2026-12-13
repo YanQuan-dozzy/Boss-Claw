@@ -1,6 +1,6 @@
 // electron/queueStore.cjs —— 本地数据文件仓储（主进程）
 //
-// 为什么要把队列搬出 localStorage（issue #10 / docs/存储迁移方案.md）：
+// 为什么要把队列搬出 localStorage（issue #10）：
 //   localStorage 同步、无事务、写失败无回执；配额写满后写入被静默丢弃，界面照常推进，
 //   重启后整份状态回退到「最后一次写成功的快照」。队列占了 bossclaw-data 90% 以上的体积，
 //   也是写入频率最高的一项 —— 把它挪到主进程文件后：
@@ -8,13 +8,13 @@
 //     · tmp + rename 原子写，断电/被杀最多丢最后一次防抖窗口（800ms）；
 //     · 文件可读、可备份、可手工检查。
 //
-// P3（2026-11-17）起改为 **per-item 拆分**，写入成本从「整包 25MB stringify」降到「只写变化的条目」：
+// 改为 **per-item 拆分**，写入成本从「整包 25MB stringify」降到「只写变化的条目」：
 //   目录：<userData>/queue/
 //     index.json                    轻量索引：{ version, seq, updatedAt, ids[], qualifiedExports }
 //     index.bak.json                上一份完好索引
 //     items/<sha1(id)>.json         单条岗位全量
 //     items/<sha1(id)>.bak.json     单条上一份完好数据
-//     resume.json                   简历正文 + 图片简历（resumeText / imageResumes，P3 迁出 localStorage）
+//     resume.json                   简历正文 + 图片简历（resumeText / imageResumes，迁出 localStorage）
 //     resume.bak.json
 //     snapshots/index-<ts>-<seq>.json  索引时间轮转（保留 24 份）
 //     queue-store.json              旧版单文件（v1，只读；load 时自动迁移为 per-item 并改名保留）
@@ -24,7 +24,7 @@
 //   index.ids 保留展示顺序，条目本体里的 id 仍是原值。
 //
 // 写入口径与旧版一致：渲染侧封送（src/lib/bossclaw/queueRepo.ts）串行发起、带单调递增 seq；
-// 主进程拒绝 seq <= 已落盘值的迟到包。P3 新增 savePatch：只提交变化的条目 / 删除的 id，
+// 主进程拒绝 seq <= 已落盘值的迟到包。新增 savePatch：只提交变化的条目 / 删除的 id，
 // 不再每次传输整包；save（全量）保留给导入、备份恢复与旧版迁移。
 
 'use strict';
@@ -51,7 +51,7 @@ let lastSeq = 0;
 let indexCache = null;
 
 /**
- * 主进程侧写串行链（审查 #2）：save/savePatch/clear 全部串行。
+ * 主进程侧写串行链：save/savePatch/clear 全部串行。
  * 「seq 单调守卫」与真正的 writeFile 之间会让出事件循环，两个 IPC 并发到达时
  * （典型：导入与自动保存重叠）若各自判定，较小 seq 后完成会把内容覆盖回旧值。
  */
@@ -557,7 +557,7 @@ async function savePatchNow(patch, n, opts) {
 }
 
 /**
- * 增量写入（P3 主路径）。
+ * 增量写入（主路径）。
  * @param {string} text 已序列化的增量包：{ version, seq, upserts[], deletes[], order?, qualifiedExports?, resume? }
  * @param {number} seq 渲染侧单调递增序号
  */

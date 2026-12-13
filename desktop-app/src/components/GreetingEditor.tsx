@@ -1,5 +1,5 @@
 // 招呼语编辑器：本地草稿承载输入，失焦时才一次性写持久化 store。
-// 背景（审查 P5-02）：此前 value 直连 store，每敲一个字符都触发 updatePending →
+// 背景：此前 value 直连 store，每敲一个字符都触发 updatePending →
 // pending 数组整体重建 + 全树重渲染 + persist 落盘。此处改为「本地输入 + blur 提交」。
 // 注意：点击外部按钮（如「确认沟通」）时序为 mousedown → blur（提交草稿）→ click，
 // 因此按钮回调读 store 时已包含最新草稿，无需额外冲刷。

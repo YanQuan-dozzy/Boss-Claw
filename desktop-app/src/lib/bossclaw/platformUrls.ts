@@ -25,7 +25,7 @@ export const LIEPIN_CITY_CODES: Record<string, string> = {
   广州: '050020', 深圳: '050090', 杭州: '070020', 成都: '280020',
   武汉: '170020', 南京: '060020', 苏州: '060080',
 };
-// 薪资码（年薪档；2026-10-01 用户实测 10万以下=1 / 10-15万=2，其余按平台面板顺序推得）
+// 薪资码（年薪档；用户实测 10万以下=1 / 10-15万=2，其余按平台面板顺序推得）
 // 与 `camoufox/platforms/liepin.py::SALARY_CODES` **双源同步**（改一处必须改另一处）
 export const LIEPIN_SALARY_CODES: Record<string, string> = {
   '10万以下': '1', '10-15万': '2', '16-20万': '3', '21-30万': '4',
@@ -106,7 +106,7 @@ export function buildLiepinSearchUrl(query: LiepinSearchQuery = {}): string {
 }
 
 // ==================== 猎聘「基础求职条件」→ URL 参数（镜像 filters.py，双源同步） ====================
-// 与 `camoufox/platforms/filters.py` 的 LIEPIN_* 表逐一对应（2026-10-01 用户真机点选实测）。
+// 与 `camoufox/platforms/filters.py` 的 LIEPIN_* 表逐一对应（用户真机点选实测）。
 // 内置浏览器列表级采集会**直接打开**本文件构建的猎聘搜索 URL，筛选必须真实进 URL 才能在页面上生效。
 // 经验：区间式单值（0$1 / 1$3 …；应届生 1 / 实习生 2 / 10年以上 10$999；5-10年按区间边界规律推得）
 const LIEPIN_CRITERIA_EXP: Record<string, string> = {
@@ -195,7 +195,7 @@ export function resolveZhaopinSalaryCode(salary?: string): string {
 }
 
 // ==================== 智联「基础求职条件」→ URL 参数（镜像 filters.py，双源同步） ====================
-// 下列码表与 `camoufox/platforms/filters.py` 的 ZHAOPIN_* 逐一对应（2026-09 用户实测链接），
+// 下列码表与 `camoufox/platforms/filters.py` 的 ZHAOPIN_* 逐一对应（用户实测链接），
 // 只用于「内置浏览器列表级采集」打开 Zhaopin 搜索页时让筛选真实生效；隐身穿墙采集仍走 filters.py。
 const ZHAOPIN_CRITERIA_EXP: Record<string, string> = {
   经验不限: '-1', 无经验: '0000', '1年以下': '0001', '1年以内': '0001',

@@ -1,6 +1,6 @@
 // OpenAI 兼容的模型调用层（移植并适配自 callModel）
 // 支持 JSON 模式、网关不兼容 response_format 时自动回退、超时与 JSON 解析兜底
-// P05：LLM 主进程代理（AGENTS.md「LLM 经预加载脚本代理真实请求」架构约定），不再渲染层直连 fetch 规避 CORS。
+// LLM 主进程代理（AGENTS.md「LLM 经预加载脚本代理真实请求」架构约定），不再渲染层直连 fetch 规避 CORS。
 import type { AppConfig } from './types';
 import { electronApi } from '@/lib/electronApi';
 import { useRuntimeLogsStore } from '@/store/useRuntimeLogsStore';
@@ -8,7 +8,7 @@ import { AgentAnswerError, requestAgentAnswer, AGENT_ANSWER_MIN_WAIT_MS } from '
 import { resolveThinkingProfile, isThinkingActive } from './thinkingCapability';
 import { getCachedCapability } from './capabilitiesStore'; // 已探测的网关能力（上下文/思考等级/模态）
 import { adaptPayloadToError, modelParamKey, resolveModelParamPlan, type OutputTokenField } from './modelParams';
-import { DEFAULT_MODEL_NAME } from './providerPresets'; // P1-10：兜底模型名单源
+import { DEFAULT_MODEL_NAME } from './providerPresets'; // 兜底模型名单源
 import { contextBudgetSignature } from './contextBudget'; // 缓存 key 需含上下文预算口径（见 cachedCallModel）
 
 export class AIError extends Error {
@@ -196,7 +196,7 @@ export function extractJsonWithMeta(text: string): { value: any; tailCut: boolea
 
     // 3) 渐进截尾兜底：先从「未补括号」的原文取真实结构边界（} / ]，最多 8 个从后往前），
     //    截断后补括号再解析 —— 注意 closeBrackets 会把缺失括号全补到串尾，若在其结果上找边界
-    //    边界会全部汇聚在末尾导致截尾失效（P1-05）。此路径产出一律标 tailCut=true。
+    //    边界会全部汇聚在末尾导致截尾失效。此路径产出一律标 tailCut=true。
     const base2 = stripTrailingCommas(escapeControlCharsInStrings(raw));
     const tryClosed = (s: string) => {
       try { return JSON.parse(closeBrackets(s)); } catch { return undefined; }
@@ -343,7 +343,7 @@ function withNudge(messages: ChatMessage[], nudge: string): ChatMessage[] {
 }
 
 
-// P05：LLM 主进程代理（AGENTS.md「LLM 经预加载脚本代理真实请求」架构约定）。
+// LLM 主进程代理（AGENTS.md「LLM 经预加载脚本代理真实请求」架构约定）。
 // 不再渲染层直连 fetch 规避 CORS；经 electronApi.llmProxy → preload → 主进程 Node fetch 转发。
 
 interface HttpResponseLike {
@@ -463,7 +463,7 @@ function modelNameHint(status: number, bodyText: string): string {
 export async function callModel(messages: ChatMessage[], config: AppConfig['model'], options: CallOptions = {}): Promise<any> {
   const jsonMode = options.jsonMode ?? true;
   const baseMaxTokens = effectiveMaxTokens(options.maxTokens, jsonMode);
-  // P1-11：apiKey 去空白——粘贴进设置时经常带首尾空格，「  sk-xxx  」会被当成有效 Key 发送
+  // apiKey 去空白——粘贴进设置时经常带首尾空格，「 sk-xxx 」会被当成有效 Key 发送
   // 并拿到含糊的鉴权报错；统一 trim 后再判定「未配置 → agent 代答」
   const apiKey = String(config?.apiKey || '').trim();
   // 官方要求②兜底：JSON 模式 prompt 必须含 json 字样，并统一注入 JSON 输出契约（幂等）。
@@ -532,7 +532,7 @@ export async function callModel(messages: ChatMessage[], config: AppConfig['mode
     const plan = resolveModelParamPlan(config.provider, config.model, config.baseUrl);
     const tokenField: OutputTokenField = plan.tokenField;
     let payload: any = {
-      model: config.model || DEFAULT_MODEL_NAME, // P1-10：兜底模型名引用 providerPresets 单源
+      model: config.model || DEFAULT_MODEL_NAME, // 兜底模型名引用 providerPresets 单源
       messages: over.nudge ? withNudge(effectiveMessages, over.nudge) : effectiveMessages,
     };
     // issue #28：gpt-5.x 起输出长度字段改名为 max_completion_tokens；推理模型也不接受自定义 temperature
@@ -649,7 +649,7 @@ export async function callModel(messages: ChatMessage[], config: AppConfig['mode
   if (!truncatedByFinish) {
     try {
       const ex = extractJsonWithMeta(content);
-      // 与 extractJson 同口径（审查 #7）：顶层必须是普通对象。数组/标量属于「模型没按对象输出」，
+      // 与 extractJson 同口径：顶层必须是普通对象。数组/标量属于「模型没按对象输出」，
       // 不能当成功结果返回 —— 上层按对象取值会全部落空，且后续给结果挂 _usage 也会失败。
       const v = ex.value;
       if (v === null || typeof v !== 'object' || Array.isArray(v)) {
@@ -681,7 +681,7 @@ export async function callModel(messages: ChatMessage[], config: AppConfig['mode
     repaired = true;
   }
   // 非枚举标记：调用方可据此区分「修复成功（仍属 AI 结果）」与「整体降级本地」。
-  // 不落入 JSON.stringify、不污染缓存语义；缓存往返由 P1-06 的 entry.repaired 字段承载。
+  // 不落入 JSON.stringify、不污染缓存语义；缓存往返由 entry.repaired 字段承载。
   if (repaired) {
     markRepaired(parsed);
   }
@@ -712,7 +712,7 @@ async function answerViaAgent(
   messages: ChatMessage[],
   ctx: { jsonMode: boolean; purpose?: string; maxTokens: number; timeoutMs: number }
 ): Promise<any> {
-  // P1-07：代答等待上限与「请求模型的网络超时」解耦——此前 analyzeJob 等未传 timeoutMs 的调用
+  // 代答等待上限与「请求模型的网络超时」解耦——此前 analyzeJob 等未传 timeoutMs 的调用
   // 默认 90s 网络超时被 ×2 成 180s 白等（每岗位静默等 3 分钟才回落本地规则，批量分析累计可达数十分钟）；
   // 代答是「人在环外」的异步队列，取调用方超时与 60s 上限的较小者，超时即回落本地规则。
   // 注：agentAnswer.ts 内部仍有 30s~240s 的防御 clamp（AGENT_ANSWER_MIN/MAX_WAIT_MS），本值只是上层志愿的上限。
@@ -769,7 +769,7 @@ export interface LLMUsageStats {
 }
 
 let llmUsageSession: LLMUsageStats = { requests: 0, cacheHitTokens: 0, cacheMissTokens: 0 };
-// P1-04：「本会话」语义的锚点——跨天自动归零，面板展示的是当天累计而非长期漂移
+// 「本会话」语义的锚点——跨天自动归零，面板展示的是当天累计而非长期漂移
 let llmUsageDay = new Date().toDateString();
 
 function dayChanged(): boolean {
@@ -778,7 +778,7 @@ function dayChanged(): boolean {
 }
 
 export function getLLMUsageStats(): LLMUsageStats {
-  // P1-04：读时惰性日切——用户开着应用跨天，下一次读取即按新一天统计
+  // 读时惰性日切——用户开着应用跨天，下一次读取即按新一天统计
   if (dayChanged()) resetLLMUsageStats();
   return { ...llmUsageSession };
 }
@@ -891,19 +891,19 @@ function saveAICache(map: Record<string, AICacheEntry>): void {
 function trimAICache(map: Record<string, AICacheEntry>): void {
   const keys = Object.keys(map);
   if (keys.length <= AI_CACHE_MAX_ENTRIES) return;
-  // P1-03：与 saveAICache 的字节淘汰是「同一 LRU（按 ts 升序）」的两个硬上限——
+  // 与 saveAICache 的字节淘汰是「同一 LRU（按 ts 升序）」的两个硬上限——
   // 字节上限在写盘前兜底（超 2.5MB 丢最旧一半），条数上限在写入时兜底（超 300 条丢最旧 10%）；
   // 两者方向一致、互补不互斥，勿再加第三套淘汰逻辑。
-  // P1-03：直接按键排序删除最旧，去掉对 entry.key 的隐式依赖——
+  // 直接按键排序删除最旧，去掉对 entry.key 的隐式依赖——
   // （entry.key 与 map 键名恒等，拆开会让淘汰静默失效）
   const dropCount = keys.length - Math.floor(AI_CACHE_MAX_ENTRIES * 0.9);
   const sortedKeys = keys.sort((a, b) => map[a].ts - map[b].ts);
   for (const k of sortedKeys.slice(0, Math.max(1, dropCount))) delete map[k];
 }
 
-// ===== 进程内一级缓存（P1-01）=====
+// ===== 进程内一级缓存 =====
 // 背景：cachedCallModel 是每次 AI 调用的必经路径，批量分析时每次都会对整份 localStorage
-// （上限 2.5MB）做全量 JSON.parse / stringify，主线程反复阻塞数十毫秒（P30 只优化了
+// 上限 2.5MB 做全量 JSON.parse / stringify，主线程反复阻塞数十毫秒（只优化了
 // 展示侧 getAICacheStats，没动调用主路径）。此处引入「内存 map 为一级缓存，localStorage
 // 仅作持久化后备」：读取只 parse 一次，写入经防抖合批落盘，热路径零 I/O。
 let memCache: Record<string, AICacheEntry> | null = null;
@@ -1003,7 +1003,7 @@ export function clearAICache(scope?: AICacheScope, filter?: { provider?: string;
 
 /** AI 缓存统计（供设置页展示） */
 export function getAICacheStats(): { entries: number; totalBytes: number; hits: number; misses: number; since: number } {
-  // P30：entries/totalBytes 直接读原始 key 字符串长度——旧实现对每条缓存重新 JSON.stringify
+  // entries/totalBytes 直接读原始 key 字符串长度——旧实现对每条缓存重新 JSON.stringify
   // 累加字节数，缓存接近 2.5MB 时设置页每次刷新统计都会触发一次全量序列化（主线程卡顿）。
   let rawCache = '';
   let entries = 0;
@@ -1015,7 +1015,7 @@ export function getAICacheStats(): { entries: number; totalBytes: number; hits: 
     entries = 0;
   }
   const totalBytes = rawCache.length;
-  // P30：命中/未命中统计统一以轻量 stats key（bossclaw-ai-cache-stats）为准——
+  // 命中/未命中统计统一以轻量 stats key（bossclaw-ai-cache-stats）为准——
   // 命中计数改为内存累加后不再写回每条缓存条目（避免读缓存触发整份缓存序列化），
   // 原 hits 读的是条目内 e.hits（从未随 bumpCacheStats 落盘），与 misses 来源不一致，
   // 现改为与 misses 同一来源（stats key），口径一致且不再随缓存条目的生命周期丢失。
@@ -1033,7 +1033,7 @@ export function getAICacheStats(): { entries: number; totalBytes: number; hits: 
   } catch {
     /* 忽略 */
   }
-  // P1-01：统计改为内存累加 + 定期落盘后，页面读统计时把「已累计未落盘」部分合并进来，
+  // 统计改为内存累加 + 定期落盘后，页面读统计时把「已累计未落盘」部分合并进来，
   // 保证设置页展示的是最新值（落盘延迟 ≤2s，不影响准确性）。
   const pending = pendingCacheStats();
   hits += pending.hits;
@@ -1109,16 +1109,16 @@ export async function cachedCallModel(
   );
 
   const now = Date.now();
-  // P1-01：进程内一级缓存——首次调用才 parse 一次 localStorage，之后全部内存查表
+  // 进程内一级缓存——首次调用才 parse 一次 localStorage，之后全部内存查表
   const map = getCache();
   const hit = map[key];
   if (hit && hit.ts + hit.ttlMs > now) {
-    // P30：命中不写盘——命中计数（hits）仅作内存统计，避免「读缓存」触发对整份缓存
+    // 命中不写盘——命中计数（hits）仅作内存统计，避免「读缓存」触发对整份缓存
     // （上限 2.5MB）的全量 JSON.stringify + localStorage 写盘（网络慢/批量重复分析时
     // 高频命中会造成渲染主线程阻塞、卡顿）。实际缓存条目仍在其写入时持久化，不受影响。
     bumpCacheStats(1, 0);
-    // P1-06：命中时把「曾修复」标记挂回结果（非枚举 _repaired 过不了 JSON.stringify，须由 entry 字段承载）
-    // 审查 #2：返回**克隆**而非缓存引用——调用方会就地改写返回值（见 cloneCallResult 注释）。
+    // 命中时把「曾修复」标记挂回结果（非枚举 _repaired 过不了 JSON.stringify，须由 entry 字段承载）
+    // 返回**克隆**而非缓存引用——调用方会就地改写返回值（见 cloneCallResult 注释）。
     const value = cloneCallResult(hit.value);
     if (hit.repaired) markRepaired(value);
     return value;
@@ -1126,33 +1126,33 @@ export async function cachedCallModel(
   if (map[key]) delete map[key]; // 已过期：清理
 
   const inFlight = aiCacheInFlight.get(key);
-  // 并发等待同一在飞请求时同样返回克隆：否则多个调用方共用同一个对象、互相改写（审查 #2）
+  // 并发等待同一在飞请求时同样返回克隆：否则多个调用方共用同一个对象、互相改写
   if (inFlight) return inFlight.then((v) => cloneCallResult(v));
 
   const task = (async () => {
     const result = await callModel(messages, config, { ...options, purpose: options.purpose ?? AI_SCOPE_LABELS[scope] });
-    // P1-06：把「是否经二次补齐修复」落进缓存 entry（_repaired 非枚举属性会丢，须显式字段）
+    // 把「是否经二次补齐修复」落进缓存 entry（_repaired 非枚举属性会丢，须显式字段）
     map[key] = {
       key,
-      // 审查 #2：写入缓存的是**克隆**，调用方后续对返回值的就地改写不会污染缓存条目
+      // 写入缓存的是**克隆**，调用方后续对返回值的就地改写不会污染缓存条目
       value: cloneCallResult(result),
       ts: Date.now(),
       ttlMs,
       hits: 0,
       scope,
       repaired: Boolean((result as { _repaired?: boolean })?._repaired),
-      // P1-03：生成侧记录 provider/model，供「换模型后定向清理旧缓存」与诊断
+      // 生成侧记录 provider/model，供「换模型后定向清理旧缓存」与诊断
       provider: config.provider,
       model: config.model,
     };
     trimAICache(map);
-    // P1-01：写盘防抖合批（内存已更新，磁盘 500ms 内落一次）
+    // 写盘防抖合批（内存已更新，磁盘 500ms 内落一次）
     scheduleCacheFlush();
     bumpCacheStats(0, 1);
     return result;
   })();
 
-  // P1-02：失败立即让位重试——并发窗口内不共享瞬时失败（网络抖动不扩散成整批降级）；
+  // 失败立即让位重试——并发窗口内不共享瞬时失败（网络抖动不扩散成整批降级）；
   // finally 里的身份校验（=== guarded）防止任务完成后新写同 key 时误删新条目。
   const guarded = task.catch((e) => {
     aiCacheInFlight.delete(key);
@@ -1160,7 +1160,7 @@ export async function cachedCallModel(
   });
   aiCacheInFlight.set(key, guarded);
   try {
-    // 审查 #2：调用方拿到的永远是副本，缓存条目/生产者对象都不可被外部改写
+    // 调用方拿到的永远是副本，缓存条目/生产者对象都不可被外部改写
     return cloneCallResult(await guarded);
   } finally {
     if (aiCacheInFlight.get(key) === guarded) aiCacheInFlight.delete(key);

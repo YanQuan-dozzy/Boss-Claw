@@ -1,4 +1,4 @@
-// lib/bossclaw/progressStage.ts —— 求职流程进展（P1-6）
+// lib/bossclaw/progressStage.ts —— 求职流程进展
 //
 // 为什么是「正交字段」而不是扩 PendingStatus 枚举：
 //   全仓 40+ 处按 status 分支渲染 / 统计（STATUS_TAG / jobCardStatus / WAITING_STATUSES / 投递引擎），

@@ -28,9 +28,9 @@ export default function OpenClaw() {
   const setBridgeStatus = useAppStore((s) => s.setBridgeStatus);
 
   const call = async (route: string, method = 'GET', body?: any) => {
-    // C-2：令牌经主进程 IPC 读取运行时随机令牌，改为请求头传递（不再硬编码 / 不走 URL query）
+    // 令牌经主进程 IPC 读取运行时随机令牌，改为请求头传递（不再硬编码 / 不走 URL query）
     const url = `${base}${route}`;
-    // P30：桥接 HTTP 超时兜底——本地桥半开（端口占用但无响应）时避免请求永久挂起
+    // 桥接 HTTP 超时兜底——本地桥半开（端口占用但无响应）时避免请求永久挂起
     const headers: Record<string, string> = { 'X-Bossclaw-Token': await electronApi.bridge.token() };
     if (body) headers['Content-Type'] = 'application/json';
     const res = await fetch(url, {
@@ -62,6 +62,17 @@ export default function OpenClaw() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { refresh(); }, []);
 
+  // 暂停/停止必须**真的停住投递**：桥只负责记录状态，真正的发送引擎在渲染层（useAppStore.autoAssist）。
+  // 之前这里只改桥的 database.control.paused，全仓没有消费方 —— 按钮会动、日志有记录，
+  // 但岗位照发，属于「状态壳」。现在两个入口同时收口，按钮的语义才和字面一致。
+  const stopAutoDelivery = (why: string) => {
+    const st = useAppStore.getState();
+    if (st.autoAssist) {
+      st.setAutoAssist(false);
+      message.info(`${why}：已同时停止自动投递（当前在途的岗位会先收口）`);
+    }
+  };
+
   const control = async (type: string) => {
     try {
       if (type === 'start') {
@@ -73,13 +84,14 @@ export default function OpenClaw() {
       }
       if (type === 'stop') {
         window.electron?.send?.('jc:bridge-control', 'stop');
-        message.success('OpenClaw 已停止');
+        stopAutoDelivery('OpenClaw 已停止');
         refresh();
         return;
       }
       // pause 等指令走桥接 HTTP（需桥接进程已运行）
       await call('/command', 'POST', { type });
-      message.success(`已发送指令：${type}`);
+      if (type === 'pause') stopAutoDelivery('OpenClaw 已暂停');
+      else message.success(`已发送指令：${type}`);
       refresh();
     } catch {
       message.warning('OpenClaw 未连接，请先点击「启动」');
@@ -142,6 +154,10 @@ export default function OpenClaw() {
           <Button onClick={loadReport}>查看日报</Button>
           <Button onClick={loadLogs}>查看日志</Button>
         </Space>
+        <Paragraph type="secondary" style={{ margin: '10px 0 0', fontSize: 12 }}>
+          「暂停 / 停止」会同时停住 BossClaw 的自动投递引擎（桥只记录状态，不执行投递）；日报与日志统计的是
+          BossClaw 上报的真实投递 / 采集事件，桥未启动时不记录，不影响主流程。
+        </Paragraph>
       </Card>
 
       {status && status.ok && (

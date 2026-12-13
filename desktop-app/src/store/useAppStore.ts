@@ -95,6 +95,12 @@ interface AppState {
   autoAssist: boolean;
   bridgeStatus: 'connected' | 'disconnected';
   bossLoggedIn: boolean | null;
+  /**
+   * BOSS 风控快照（三态里 risk_control 时才有值）：风控码 + 服务端原话 + 记录时间。
+   * 与 bossLoggedIn 分开：登录失效要重扫码，风控要处理运行环境（关代理 / 等冷却），
+   * 把两者混成一个布尔值会让用户一直重扫也解决不了问题。
+   */
+  bossRisk: { code: string | number; message: string; at: number } | null;
   /** 各平台登录态（boss/猎聘/智联/51job），运行时探测结果，不持久化；null = 检测中 */
   platformLogins: PlatformLogins;
   sidebarCollapsed: boolean;
@@ -116,6 +122,7 @@ interface AppState {
   setAutoAssist: (v: boolean) => void;
   setBridgeStatus: (s: 'connected' | 'disconnected') => void;
   setBossLoggedIn: (v: boolean | null) => void;
+  setBossRisk: (v: { code: string | number; message: string; at: number } | null) => void;
   setPlatformLogins: (m: PlatformLogins) => void;
   setSidebarCollapsed: (v: boolean) => void;
   toggleSidebarCollapsed: () => void;
@@ -156,6 +163,7 @@ export const useAppStore = create<AppState>()(
         autoAssist: false,
         bridgeStatus: 'disconnected',
         bossLoggedIn: null,
+        bossRisk: null,
         platformLogins: Object.fromEntries(PLATFORM_IDS.map((p) => [p, null])) as PlatformLogins,
         sidebarCollapsed: false,
         docIntroSeen: false,
@@ -181,7 +189,14 @@ export const useAppStore = create<AppState>()(
             engineStatus: deriveEngineStatus(state.autoAssist),
           })),
         setBossLoggedIn: (v) => set({ bossLoggedIn: v }),
-        // 审查 2026-10-21 C-6：App.tsx 每 10s 心跳一次会传**新对象**，而 zustand 的订阅用
+        // 风控快照：同一份内容不重复 set（心跳每 10s 一次，避免订阅方无谓重渲染）
+        setBossRisk: (v) =>
+          set((state) => {
+            const p = state.bossRisk;
+            const same = p === v || (!!p && !!v && p.code === v.code && p.message === v.message);
+            return same ? state : { bossRisk: v };
+          }),
+        // App.tsx 每 10s 心跳一次会传**新对象**，而 zustand 的订阅用
         // Object.is 判定 —— 值没变也会让 StatusBar 等订阅方每 10s 重渲染一次。
         // 这里做一次浅比较：内容相同就不 set（心跳照跑，只是不再制造无意义的渲染）。
         setPlatformLogins: (m) =>
@@ -214,12 +229,12 @@ export const useAppStore = create<AppState>()(
     },
     {
       name: 'bossclaw-app',
-      // P30：安全持久化（防 localStorage 写失败异常冒泡到渲染调用链）
+      // 安全持久化（防 localStorage 写失败异常冒泡到渲染调用链）
       storage: createSafePersistStorage(),
       // bridgeStatus / bossLoggedIn / platformLogins / currentAction 是运行时探测结果，不能持久化：
       // 否则上次「已连接 / 正在投递」会被带到下次启动，导致未运行时仍显示旧状态
       partialize: (s) => {
-        const { bridgeStatus: _bridge, bossLoggedIn: _login, platformLogins: _pl, currentAction: _action, browserLoginRequest: _blr, pendingMockInterview: _pmi, ...rest } = s;
+        const { bridgeStatus: _bridge, bossLoggedIn: _login, bossRisk: _risk, platformLogins: _pl, currentAction: _action, browserLoginRequest: _blr, pendingMockInterview: _pmi, ...rest } = s;
         return rest;
       },
     }

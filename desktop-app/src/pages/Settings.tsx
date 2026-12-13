@@ -33,6 +33,7 @@ import {
 import {
   CheckCircleOutlined,
   DownloadOutlined,
+  FileSearchOutlined,
   UploadOutlined,
   ClearOutlined,
   BgColorsOutlined,
@@ -79,12 +80,16 @@ import {
   importSkillFromRaw,
   createCustomSkill,
   deleteCustomSkill,
+  forgetSkillState,
   type CustomSkillFields,
 } from '@/lib/bossclaw/skills';
 import { exportData, importData, clearAllData } from '@/lib/storage';
 import { clearMockInterviewAll, exportMockSessions } from '@/lib/bossclaw/mockInterviewRepo';
 import { formatSpeechBytes } from '@/lib/bossclaw/mockInterviewVoice';
 import { useDataStore } from '@/store/useDataStore';
+import { useRuntimeLogsStore } from '@/store/useRuntimeLogsStore';
+// 排障包：白名单 + 脱敏，导出前先给用户看清单（不含简历与密钥）
+import { buildDiagPack } from '@/lib/bossclaw/diagPack';
 import SpeechSettingsCard from '@/components/SpeechSettingsCard';
 import StorageUsageCard from '@/components/StorageUsageCard';
 import { bridgeStatus } from '@/lib/bridgeClient';
@@ -99,7 +104,7 @@ import {
 } from '@/lib/localBackup';
 import { HR_ACTIVITY_FILTER_OPTIONS } from '@/lib/bossclaw/hrActivity';
 import { INTERVIEW_MODE_FILTER_OPTIONS } from '@/lib/bossclaw/interviewMode';
-// P2-2 岗位性质过滤的选项文案（口径在 jobNatureFilter.ts，设置页只渲染）
+// 岗位性质过滤的选项文案（口径在 jobNatureFilter.ts，设置页只渲染）
 import { REST_FILTER_OPTIONS } from '@/lib/bossclaw/jobNatureFilter';
 import { CHINA_PROVINCES } from '@/lib/bossclaw/locationFilter';
 import { writeTargetLocations } from '@/lib/bossclaw/targetLocationSync';
@@ -176,7 +181,7 @@ function notifyNoKeywordCollectEnabled() {
 }
 
 export default function Settings({ isVisible = true }: { isVisible?: boolean }) {
-  // P5-08：设置页在 App「首进常驻」架构下切走不卸载，5s 轮询若不停会在后台持续打 IPC；
+  // 设置页在 App「首进常驻」架构下切走不卸载，5s 轮询若不停会在后台持续打 IPC；
   // 用 ref 缓存可见性，interval 不必随 prop 重建，隐藏在后台时静默跳过轮询。
   const visibleRef = useRef(isVisible);
   useEffect(() => {
@@ -295,8 +300,8 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
   // 删除自定义技能（内置技能不显示删除入口）
   const onDeleteSkill = (id: string, name: string) => {
     Modal.confirm({
-      title: `删除自定义技能「${name}」？`,
-      content: '删除后该技能的指令将不再注入任何 AI 调用，且无法恢复（SKILL.md 文件会被移除）。内置技能不受影响。',
+      title: `删除技能「${name}」？`,
+      content: '删除后该技能的 SKILL.md 会从本机移除，指令不再注入任何 AI 调用，且无法恢复（需要时可重新导入）。出厂内置技能不受影响。',
       okText: '确认删除',
       okButtonProps: { danger: true },
       cancelText: '取消',
@@ -306,7 +311,9 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
           message.error('删除失败：' + (r.error || '未知错误'));
           return;
         }
-        message.success('已删除自定义技能');
+        // 技能目录只读时文件删不掉，但仍须从列表移除并停止注入 —— 清掉该 id 的启用状态
+        forgetSkillState(id);
+        message.success(r.blocked ? '技能目录只读，已从列表移除并停止注入' : '已删除自定义技能');
         await ensureSkillsLoaded();
         refreshSkills();
       },
@@ -330,7 +337,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
   const [cfxLoading, setCfxLoading] = useState(false);
   const [cfxLogining, setCfxLogining] = useState(false);
   const cfxConfig = config.camoufox || { enabled: false, os: 'windows', pages: 1, prefer: false };
-  // issue #7 P2：页数上限以服务端 max_search_pages() 为准（BOSCLAW_MAX_SEARCH_PAGES 可覆盖），
+  // issue #7：页数上限以服务端 max_search_pages() 为准（BOSCLAW_MAX_SEARCH_PAGES 可覆盖），
   // 拿不到状态时回落到前端常量，避免两处各写一个 5。
   const cfxMaxPages = cfx?.engine?.maxPages && cfx.engine.maxPages > 0 ? cfx.engine.maxPages : CAMOUFOX_MAX_PAGES;
 
@@ -350,6 +357,8 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
   const [cloakBinaryInfo, setCloakBinaryInfo] = useState<any>(null);
   const [cloakReady, setCloakReady] = useState(false);
   const [cloakBinaryLoading, setCloakBinaryLoading] = useState(false);
+  // 隐身状态轮询节拍（5s 一拍，每 6 拍刷一次隐身引擎/平台行状态；见下方轮询注释）
+  const cfxPollTick = useRef(0);
 
   // 当前引擎是否就绪（用于 Card 角标）：webview 始终可用；cloak 看 cloakReady；camoufox 看 cfx.ready
   const engineReady = config.engineMode === 'webview' || (config.engineMode === 'cloak' ? cloakReady : (cfx?.ready ?? false));
@@ -367,9 +376,16 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
       cloakE.cloakStatus().then((st: any) => setCloakReady(Boolean(st?.ready))).catch(() => {});
     }
     const wvTimer = setInterval(() => {
-      // P5-08：页面隐藏（切到其它页 / 应用最小化）时跳过轮询，避免后台持续打 IPC
+      // 页面隐藏（切到其它页 / 应用最小化）时跳过轮询，避免后台持续打 IPC
       if (!visibleRef.current || document.hidden) return;
       refreshWebviewStatus();
+      // 隐身状态自愈（每 6 拍 ≈30s）：Camoufox 模式下静默刷新引擎总态 + 平台行，
+      // 修「挂载时刻桥未热身 → 未就绪被钉死」；webview 登录态每拍都刷、隐身态 30s 一轮
+      // （每轮 4 次 camoufoxStatus 会各起一个 python 探测子进程，节流避免后台空转）。
+      cfxPollTick.current += 1;
+      if (cfxPollTick.current % 6 === 0 && useSettingsStore.getState().config.engineMode === 'camoufox') {
+        refreshCamoufox(true);
+      }
     }, 5000);
     return () => clearInterval(wvTimer);
   }, []);
@@ -405,6 +421,10 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
     try {
       const s = await camoufoxStatus();
       setCfx(s);
+      // 连带刷新「招聘平台」各行的隐身登录态：平台行原只在挂载时探测，
+      // 桥热身期打开设置会把「未就绪」钉死在页面上（设置页首进常驻不重挂载），
+      // 连「检测状态」按钮也刷不到它们——内核装好/扫码完成后界面仍显示未就绪。
+      refreshAllPlatformStatus();
       // 依赖首次安装中不算「不可用」，不自动关闭引擎开关。
       // 仅在「引擎模式已不是 Camoufox」时清理陈旧开关；Camoufox 模式下探活失败也保留用户选择，
       // 由采集入口给出「引擎未就绪」的真实原因，避免静默回退内置浏览器（用户会误以为隐身采集生效）。
@@ -751,7 +771,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
       const r = await importData(json);
       if (!r.ok) { message.error('导入失败：' + (r.error || '格式错误')); return; }
       // 导入是绕过 persist 写哨兵的直写：必须作废备份基线，否则备份快路径会判「无变化」而跳过，
-      // 导入的数据要等数次心跳才落进备份（见审查 #45）。
+      // 导入的数据要等数次心跳才落进备份。
       invalidateLocalBackupBaseline();
       message.success('导入成功，正在刷新数据…');
       setTimeout(() => window.location.reload(), 600);
@@ -763,7 +783,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
   };
 
   const onClear = async () => {
-    // 先把「会删掉几个克隆音色、占多少」查出来写进弹窗（验收 #9 要求清空前可见）
+    // 先把「会删掉几个克隆音色、占多少」查出来写进弹窗（清空前可见）
     const voiceUsage = await electronApi.mockInterview.voiceUsage();
     const voiceLine = voiceUsage.ok && voiceUsage.count > 0
       ? `另有 ${voiceUsage.count} 个克隆音色（${formatSpeechBytes(voiceUsage.bytes)}）会一并删除，删后需重新录制。`
@@ -801,7 +821,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
 
   const llmReady = isLLMConfigured();
 
-  // ===== 模型管理（多套已保存配置，2026-11-30 改造）=====
+  // ===== 模型管理（多套已保存配置）=====
   // 列表数据 = config.modelProfiles；config.model 恒为「激活条目」的快照，同步逻辑全在 store，
   // 本页不重复维护两份（否则切换 / 编辑时两处会分叉，症状是列表显示 A、请求打 B）。
   const [modelModalOpen, setModelModalOpen] = useState(false);
@@ -909,14 +929,76 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
     }
   }, [appVersion]);
 
+  // 导出排障包（issue 往返用）：版本 / 引擎 / 系统 + 最近 500 条日志 + 最近 20 条失败任务 + 配置白名单。
+  // 生成阶段就脱敏，导出前把清单给用户看，避免「不知不觉把隐私传出去」。
+  const onExportDiagPack = async () => {
+    try {
+      const logs = useRuntimeLogsStore.getState().logs || [];
+      const pending = useDataStore.getState().pending || [];
+      const info = await electronApi.getAppInfo().catch(() => null);
+      const pack = buildDiagPack({
+        appVersion: String((info as any)?.version || appVersion || ''),
+        engine: String(useSettingsStore.getState().config.engineMode || ''),
+        electron: String((electronApi.versions?.().electron) || ''),
+        platform: navigator.platform,
+        osRelease: navigator.userAgent.includes('Windows') ? 'Windows' : navigator.userAgent.includes('Mac') ? 'macOS' : 'Linux',
+        config: useSettingsStore.getState().config,
+        logs: logs.map((l: any) => ({ level: l.level, at: l.time, message: l.msg })),
+        pending,
+      });
+      Modal.confirm({
+        title: '导出排障包？',
+        width: 560,
+        content: (
+          <div style={{ fontSize: 13, lineHeight: 1.7 }}>
+            <div style={{ marginBottom: 6 }}>将写入一个 JSON 文件，包含：</div>
+            <ul style={{ paddingLeft: 18, margin: '0 0 8px' }}>
+              {pack.manifest.map((m) => <li key={m}>{m}</li>)}
+            </ul>
+            <div style={{ color: 'var(--fg-muted)' }}>
+              共 {pack.summary.logs} 条日志 / {pack.summary.failed} 条失败任务。日志已对 Key、Token、邮箱、手机号脱敏，
+              但仍可能含公司名与岗位标题；分享前请自己过一眼。
+            </div>
+          </div>
+        ),
+        okText: '选择位置并导出',
+        cancelText: '取消',
+        onOk: async () => {
+          const stamp = new Date().toISOString().slice(0, 10);
+          const r = await electronApi.saveFile(`bossclaw-diagnostics-${stamp}.json`, pack.json, ['json']);
+          if (r.canceled) return;
+          if (!r.ok) { message.error('导出失败：' + (r.error || '未知错误')); return; }
+          message.success(`已导出排障包：${r.filePath || ''}`);
+        },
+      });
+    } catch (e: any) {
+      message.error('生成排障包失败：' + (e?.message || e));
+    }
+  };
+
   const onToggleAutostart = async (v: boolean) => {
     try {
       if (!electronApi.autostart.set) {
         message.warning('当前环境不支持开机自启动');
         return;
       }
-      electronApi.autostart.set(v);
-      setAutostart(v);
+      // 必须等 IPC 结果再落状态：登录项写入可能被系统拒绝（组策略 / 权限 / 非打包环境），
+      // 原实现不 await，失败时开关仍停在「已开启」，用户以为设置生效了。
+      const r = (await electronApi.autostart.set(v)) as
+        | { ok?: boolean; enabled?: boolean; error?: string }
+        | undefined;
+      if (!r) {
+        // 非 Electron 环境（主进程接口缺失 → no-op），别谎报成功
+        message.warning('当前环境不支持开机自启动');
+        return;
+      }
+      if (r.ok === false) {
+        setAutostart(!v);
+        message.error(`设置开机自启动失败：${r.error || '系统未接受该设置'}`);
+        return;
+      }
+      // 以主进程回读的 enabled 为准（缺失时按本次意图），避免界面上报的值与系统实际不一致
+      setAutostart(typeof r.enabled === 'boolean' ? r.enabled : v);
       message.success(v ? '已开启开机自启动（打包后随系统启动）' : '已关闭开机自启动');
     } catch (e: any) {
       setAutostart(!v);
@@ -948,7 +1030,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
     setTimeout(() => window.location.reload(), 600);
   };
 
-  // 早中晚分批投递已并入「定时任务」模块（2026-09-09）：由多条「限量定时投递」任务表达，
+  // 早中晚分批投递已并入「定时任务」模块：由多条「限量定时投递」任务表达，
   // config.batchDelivery 已退役（老配置在启动时一次性迁移为定时任务）。
 
   // 定义 5 大分类 Tab
@@ -1070,6 +1152,46 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                   disabled={config.systemNotify === false}
                   onChange={(v) => setConfig({ hrReplyNotify: v })}
                 />
+              </div>
+              <div className="sg-item">
+                <span className="field-label">免打扰时段</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <Switch
+                    checked={config.quietHours?.enabled === true}
+                    disabled={config.systemNotify === false}
+                    onChange={(v) => setConfig({
+                      quietHours: {
+                        enabled: v,
+                        start: config.quietHours?.start || '22:00',
+                        end: config.quietHours?.end || '08:00',
+                      },
+                    })}
+                  />
+                  <Input
+                    size="small"
+                    style={{ width: 76 }}
+                    placeholder="22:00"
+                    disabled={config.quietHours?.enabled !== true}
+                    value={config.quietHours?.start || '22:00'}
+                    onChange={(e) => setConfig({
+                      quietHours: { enabled: true, start: e.target.value, end: config.quietHours?.end || '08:00' },
+                    })}
+                  />
+                  <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>至</span>
+                  <Input
+                    size="small"
+                    style={{ width: 76 }}
+                    placeholder="08:00"
+                    disabled={config.quietHours?.enabled !== true}
+                    value={config.quietHours?.end || '08:00'}
+                    onChange={(e) => setConfig({
+                      quietHours: { enabled: true, start: config.quietHours?.start || '22:00', end: e.target.value },
+                    })}
+                  />
+                  <Tooltip title="时段内普通通知只累积，结束后合并成一条；风控暂停与首次投递验收不受限制。">
+                    <InfoCircleOutlined style={{ color: 'var(--fg-muted)', fontSize: 13 }} />
+                  </Tooltip>
+                </div>
               </div>
             </div>
           </div>
@@ -1227,14 +1349,18 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                           {pri}
                         </Tag>
                       </span>
-                      <Button
-                        size="small"
-                        icon={<QrcodeOutlined />}
-                        disabled={wvLoggedIn}
-                        onClick={() => onPlatformLogin(p)}
-                      >
-                        {wvLoggedIn ? '已登录' : '扫码登录'}
-                      </Button>
+                      {/* 双通道登录入口：本按钮=内置浏览器（工作台投递通道），Camoufox 隐身通道用
+                          旁边的「隐身扫码登录」——两套 Cookie 独立存储，互不相通 */}
+                      <Tooltip title="在内置浏览器中打开登录页（工作台 / 投递通道使用；Camoufox 隐身采集/自动沟通请用旁边的「隐身扫码登录」，两套登录态独立）">
+                        <Button
+                          size="small"
+                          icon={<QrcodeOutlined />}
+                          disabled={wvLoggedIn}
+                          onClick={() => onPlatformLogin(p)}
+                        >
+                          {wvLoggedIn ? '已登录' : '扫码登录'}
+                        </Button>
+                      </Tooltip>
                       <Button
                         size="small"
                         danger
@@ -2206,20 +2332,26 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                   <div style={{ minWidth: 0 }}>
                     <Space size={8} wrap>
                       <Text strong style={{ fontSize: 13 }}>{sk.name}</Text>
-                      {sk.custom ? <Tag color="purple">自定义</Tag> : <Tag>内置</Tag>}
+                      {sk.custom ? (
+                        <Tag color="purple">自定义</Tag>
+                      ) : sk.removable ? (
+                        <Tag color="cyan">外部导入</Tag>
+                      ) : (
+                        <Tag>内置</Tag>
+                      )}
                       <Tag color="blue">{sk.scope}</Tag>
                       {sk.enabled ? <Tag color="green">启用中</Tag> : <Tag>已停用</Tag>}
                     </Space>
                     <Paragraph type="secondary" style={{ margin: '4px 0 0', fontSize: 12 }}>{sk.description}</Paragraph>
                   </div>
                   <Space size={4}>
-                    {sk.custom && (
+                    {sk.removable && (
                       <Button
                         size="small"
                         type="text"
                         danger
                         icon={<DeleteOutlined />}
-                        title="删除自定义技能"
+                        title={`删除技能「${sk.name}」`}
                         onClick={() => onDeleteSkill(sk.id, sk.name)}
                       />
                     )}
@@ -2429,6 +2561,13 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
               </div>
               <div className="setting-actions" style={{ marginTop: 12 }}>
                 <Space wrap>
+                  <Text>窗口后台运行</Text>
+                  <Tooltip title="开启后隐身浏览器窗口启动即最小化、不抢占前台（任务栏图标可随时点开查看；扫码登录与主动查看岗位的窗口仍会正常显示）。切出窗口不影响自动沟通工作。">
+                    <Switch
+                      checked={cfxConfig.backgroundMode !== 'visible'}
+                      onChange={(v) => setConfig({ camoufox: { ...cfxConfig, backgroundMode: v ? 'background' : 'visible' } })}
+                    />
+                  </Tooltip>
                   <Text>优先隐身通道</Text>
                   <Switch
                     checked={cfxConfig.prefer}
@@ -2542,6 +2681,15 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                   onClick={() => void onExportMockInterview()}
                 >
                   导出面试记录
+                </Button>
+                <Button
+                  size="middle"
+                  className="btn-uniform"
+                  icon={<FileSearchOutlined />}
+                  onClick={() => void onExportDiagPack()}
+                  title="打包版本、日志与失败任务摘要，供报 issue 时附上（不含简历与 API Key）"
+                >
+                  导出排障包
                 </Button>
                 <Button
                   size="middle"

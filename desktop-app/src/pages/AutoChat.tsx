@@ -11,7 +11,7 @@
  */
 import { useEffect, useState, useMemo, useCallback, useRef, useLayoutEffect } from 'react';
 import {
-  Alert, Button, Card, Input, InputNumber, Popconfirm, Space, Switch, Tag, Tooltip, Typography, Upload, message, Progress,
+  Alert, Button, Card, Input, InputNumber, Modal, Space, Switch, Tag, Tooltip, Typography, Upload, message, Progress,
 } from 'antd';
 import {
   MessageOutlined, QrcodeOutlined,
@@ -31,7 +31,7 @@ import { useRuntimeLogsStore } from '@/store/useRuntimeLogsStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { useAutoChatStore } from '@/store/useAutoChatStore';
 import {
-  camoufoxStatus, camoufoxLogin, camoufoxLogout,
+  camoufoxStatus, camoufoxLogin, camoufoxLogout, camoufoxView,
   type CamoufoxStatus,
 } from '@/lib/bossclaw/camoufox';
 import { electronApi } from '@/lib/electronApi';
@@ -41,11 +41,13 @@ import {
 // 活跃时段 / 批次休息默认值（唯一权威在 activityWindow.ts；此处仅作 UI 兜底，避免 `??` 处写字面量）
 import { DEFAULT_ACTIVE_HOURS, DEFAULT_BATCH_REST } from '@/lib/bossclaw/activityWindow';
 import { rerankPending } from '@/lib/bossclaw/priority';
+import { shouldPreferStealthChannel } from '@/lib/bossclaw/engineRouting';
+import { isDeliveryClaimed } from '@/lib/bossclaw/deliveryLock';
 import { cleanTitle, cleanSalary, formatMetaLine } from '@/lib/bossclaw/jobDisplay';
 import { getErrorMessage } from '@/lib/bossclaw/helpers';
 import { PLATFORM_META, PLATFORM_IDS, platformLabel, platformEnabled, sortedEnabledPlatforms, type JobPlatform } from '@/lib/bossclaw/platforms';
 import type { PendingItem, ImageResume } from '@/lib/bossclaw/types';
-// P2-4 长列表窗口化：已沟通岗位可累积上千条，首屏只渲染前 N 张、滚到底自动增量
+// 长列表窗口化：已沟通岗位可累积上千条，首屏只渲染前 N 张、滚到底自动增量
 import { useListWindow } from '@/lib/hooks';
 import { sliceWindow, windowLabel } from '@/lib/listWindow';
 import { EmptyState } from '@/components/feedback';
@@ -90,6 +92,7 @@ export default function AutoChat() {
   const removeImageResume = useDataStore((s) => s.removeImageResume);
   const storeCommunicationInfo = useDataStore((s) => s.communicationInfo);
   const setCommunicationInfo = useDataStore((s) => s.setCommunicationInfo);
+  const setPending = useDataStore((s) => s.setPending);
   const profile = useDataStore((s) => s.profile);
 
   const config = useSettingsStore(useShallow((s) => s.config));
@@ -209,7 +212,7 @@ export default function AutoChat() {
       .filter((p) => showSent || p.status !== 'sent');
   }, [pending, config, showSent]);
 
-  // P2-4 窗口化：已沟通（sent）长期累积可到上千条，全量挂载会让本卡滚动明显掉帧。
+  // 窗口化：已沟通（sent）长期累积可到上千条，全量挂载会让本卡滚动明显掉帧。
   // 口径与工作台一致（lib/listWindow.ts）；哨兵在卡内滚动容器里，滚到底才触发。
   const queueWindow = useListWindow(queueItems.length, showSent ? 'sent-on' : 'sent-off');
   const visibleQueueItems = useMemo(
@@ -233,17 +236,42 @@ export default function AutoChat() {
   );
   const sentCount = useMemo(() => pending.filter((p) => p.status === 'sent').length, [pending]);
   const failedCount = useMemo(() => pending.filter((p) => p.status === 'failed').length, [pending]);
+  // 「可批准的待确认」数（启用平台的 pending）：零已批准但有待确认时，「开始批量沟通」
+  // 不再死禁用——点击走「批准全部并开始」确认框。
+  const approvableCount = useMemo(
+    () => pending.filter((p) => p.status === 'pending' && platformEnabled(config, String(p.job?.platform || 'boss') as JobPlatform)).length,
+    [pending, config]
+  );
 
-  // ===== 终态岗位删除（已沟通 / 失败）=====
-  // 自动沟通此前没有删除出口（工作台 / 任务进度均已支持），sent 会无限堆积；
-  // 失败记录同样会一直留在队列里。删除仅移除本地记录，不影响已发出的消息与平台上的实际投递。
-  const onDeleteTerminal = useCallback((p: PendingItem) => {
-    if (!['sent', 'failed'].includes(p.status)) { message.warning('仅「已沟通 / 失败」岗位支持删除'); return; }
-    removePending(p.id);
-    addLog('warn', `已删除岗位记录（${p.status === 'sent' ? '已沟通' : '失败'}）：${cleanTitle(p.job?.title, p.job?.salary)}${p.job?.company ? ` @ ${p.job.company}` : ''}`);
-    message.success('已删除该岗位记录');
-    recomputeStats();
-  }, [addLog, recomputeStats, removePending]);
+  // ===== 队列岗位删除（全状态可删，仅「在途」拒删）=====
+  // 此前只有「已沟通 / 失败」两态有删除按钮，待沟通/已打开/待确认没有出口。
+  // 确认改用居中 Modal.confirm（Popconfirm 在系统「减少动画」下弹层停在屏幕外，点了毫无反馈）。
+  // 删除仅移除本地记录，不影响已发出的消息与平台上的实际投递。
+  const onDeleteQueueItem = useCallback((p: PendingItem) => {
+    // 在途守卫 1：自动沟通引擎正在处理该岗位——删除后引擎收口会写一条已不存在的记录（状态与动作脱节）
+    if (p.id === activeChatId) {
+      message.warning('该岗位正在沟通中，请先停止批量沟通后再删除');
+      return;
+    }
+    // 在途守卫 2：工作台投递引擎持有该岗位的共享投递锁（deliveryLock，两引擎同口径）
+    if (isDeliveryClaimed(p.id, String(p.job?.platform || 'boss'))) {
+      message.warning('该岗位正在投递中，请先暂停投递引擎后再删除');
+      return;
+    }
+    Modal.confirm({
+      title: `删除岗位记录「${cleanTitle(p.job?.title, p.job?.salary)}」？`,
+      content: `仅删除本地记录（${STATUS_TAG[p.status]?.label || p.status}），不影响已发出的消息与平台上的实际投递；删除后相关计数同步减少。`,
+      okText: '确认删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: () => {
+        removePending(p.id);
+        addLog('warn', `已删除岗位记录（${STATUS_TAG[p.status]?.label || p.status}）：${cleanTitle(p.job?.title, p.job?.salary)}${p.job?.company ? ` @ ${p.job.company}` : ''}`);
+        message.success('已删除该岗位记录');
+        recomputeStats();
+      },
+    });
+  }, [activeChatId, addLog, recomputeStats, removePending]);
 
   // ===== 队列滚动展示：卡片撑满列高（底边与右列对齐），超出部分在容器内滚动 =====
   // 高度不再由 JS 量测卡片并按「固定 3 张」写死 max-height —— 那种做法一旦量到的卡片高度偏小
@@ -304,8 +332,58 @@ export default function AutoChat() {
       message.warning('隐身引擎未就绪：' + (st.message || '请先下载 Camoufox 隐身引擎内核（暂未下载）'));
       return;
     }
+    // 批量只消费「已批准」岗位；待确认岗位在此页没有批准入口（工作台才有）——
+    // 二者都空才是真没岗位；只有待确认时给一条显式路径：确认框内批准并开始。
+    const waitingApprove = pending.filter((p) => p.status === 'pending' && platformEnabled(config, String(p.job?.platform || 'boss') as JobPlatform));
+    if (!batchQueue.length && !waitingApprove.length) {
+      message.info('没有待沟通的岗位（请先在工作台采集岗位并确认）');
+      return;
+    }
     if (!batchQueue.length) {
-      message.info('没有待沟通的岗位（请先在工作台确认岗位或批准进入队列）');
+      // 前置闸（引擎就绪/登录）先于批准流程：闸不过只提示原因，不动队列状态。
+      const involved0 = [...new Set(waitingApprove.map((p) => String(p.job?.platform || 'boss')))];
+      for (const pf of involved0) {
+        if (pf === 'boss') {
+          if (!st.engine?.loggedIn) { message.warning('BOSS 未登录或登录态已失效：请先在上方「BOSS 直聘」卡片扫码登录后再启动'); return; }
+          continue;
+        }
+        let pst = cfxPlatformLogin[pf];
+        if (!pst) pst = await refreshPlatformStatus(pf);
+        if (!pst?.engine?.loggedIn) { message.warning(`平台「${platformLabel(pf as JobPlatform)}」未登录，请先在下方扫码登录后再启动`); return; }
+      }
+      Modal.confirm({
+        title: `待沟通队列为空：${waitingApprove.length} 个岗位还在「待确认」`,
+        content: '批量沟通只处理已批准的岗位。点击下方按钮将批准全部待确认岗位（缺招呼语的会留在待确认）并立即开始批量沟通。',
+        okText: '批准全部并开始',
+        cancelText: '取消',
+        onOk: () => {
+          // 与工作台「批量确认」同口径：无招呼语者不入队（保持待确认），不静默兜底
+          const noGreeting: string[] = [];
+          const approvedIds = new Set(
+            waitingApprove
+              .filter((p) => {
+                const g = String(p.deliveryGreeting || p.analysis?.greeting || '').trim();
+                if (!g) { noGreeting.push(p.job?.title || p.id); return false; }
+                return true;
+              })
+              .map((p) => p.id),
+          );
+          if (!approvedIds.size) {
+            message.warning('待确认岗位均无求职招呼语，请先补充后再批量沟通');
+            return;
+          }
+          // 注意状态用 'approved'（自动沟通引擎只消费 approved/opened）；
+          // 'approved_queue' 是工作台投递队列的态，用错会掉出批量沟通队列。
+          const next = rerankPending(
+            pending.map((p) => (approvedIds.has(p.id) ? { ...p, status: 'approved' as const, approvedAt: Date.now() } : p)),
+            useSettingsStore.getState().config,
+          );
+          setPending(next);
+          addLog('success', `已批量批准 ${approvedIds.size} 个岗位并开始批量沟通${noGreeting.length ? `（另有 ${noGreeting.length} 个缺招呼语留在待确认）` : ''}`);
+          if (noGreeting.length) message.warning(`${noGreeting.length} 个岗位缺少招呼语，未入队（留在「待确认」）`);
+          start();
+        },
+      });
       return;
     }
     // 多平台适配：验证队列中各平台均已登录（独立验证，未登录平台阻断启动）
@@ -333,7 +411,7 @@ export default function AutoChat() {
     }
     // 启动后台持久沟通：切到工作台仍继续运行，新批准的岗位会自动加入
     start();
-  }, [profile, config, batchQueue, start, cfxPlatformLogin, refreshPlatformStatus]);
+  }, [profile, config, pending, batchQueue, start, cfxPlatformLogin, refreshPlatformStatus, setPending, addLog]);
 
   // ===== AI 跟聊监听：常驻巡检已投递的 BOSS 会话，HR 回消息即带上下文自动回复 =====
   const handleToggleWatch = useCallback(async (on: boolean) => {
@@ -407,7 +485,7 @@ export default function AutoChat() {
                     type="primary"
                     icon={<CaretRightOutlined />}
                     onClick={handleStartBatch}
-                    disabled={queueCount === 0}
+                    disabled={queueCount === 0 && approvableCount === 0}
                     className="btn-uniform btn-start-batch"
                   >
                     开始批量沟通
@@ -628,23 +706,40 @@ export default function AutoChat() {
                             )}
                           </div>
                           <div className="job-actions-left">
-                            <Button size="small" icon={<EyeOutlined />} onClick={() => p.job?.url && electronApi.external.open(p.job.url)} style={{ borderRadius: 6 }}>
+                            <Button
+                              size="small"
+                              icon={<EyeOutlined />}
+                              onClick={() => {
+                                const url = p.job?.url;
+                                if (!url) return;
+                                // 隐身模式下走隐身浏览器打开（带登录态，免重复登录）；
+                                // 查看是用户主动行为 → 窗口必可见（camoufoxView 内部 background=false）。
+                                const cfg = useSettingsStore.getState().config;
+                                if (shouldPreferStealthChannel(cfg)) {
+                                  void camoufoxView(url, String(p.job?.platform || 'boss'), cfg.camoufox?.os)
+                                    .then((r) => {
+                                      if (r.ok) return;
+                                      message.warning(r.error || '隐身查看失败，已改用系统浏览器打开');
+                                      electronApi.external.open(url);
+                                    });
+                                  return;
+                                }
+                                electronApi.external.open(url);
+                              }}
+                              style={{ borderRadius: 6 }}
+                            >
                               打开岗位
                             </Button>
-                            {(p.status === 'sent' || p.status === 'failed') && (
-                              <Popconfirm
-                                title={`删除该${p.status === 'sent' ? '已沟通' : '失败'}岗位？`}
-                                description="仅删除本地记录，不影响已发出的消息与平台上的实际投递；删除后相关计数同步减少。"
-                                okText="确认删除"
-                                cancelText="取消"
-                                okButtonProps={{ danger: true }}
-                                onConfirm={() => onDeleteTerminal(p)}
-                              >
-                                <Button size="small" danger icon={<DeleteOutlined />} style={{ borderRadius: 6 }}>
-                                  删除
-                                </Button>
-                              </Popconfirm>
-                            )}
+                            {/* 全状态可删（在途守卫在 onDeleteQueueItem 内）；确认走 Modal.confirm，不用 Popconfirm */}
+                            <Button
+                              size="small"
+                              danger
+                              icon={<DeleteOutlined />}
+                              onClick={() => onDeleteQueueItem(p)}
+                              style={{ borderRadius: 6 }}
+                            >
+                              删除
+                            </Button>
                             {canChat && (
                               <Button
                                 size="small"
@@ -726,6 +821,26 @@ export default function AutoChat() {
                 <div className="setting-row__desc">自动跳过猎头招聘岗位</div>
               </div>
               <div className="setting-row__control"><Switch checked={config.excludeHeadhunters} onChange={(v) => setConfig({ excludeHeadhunters: v })} /></div>
+            </div>
+
+            <div className="setting-row">
+              <div className="setting-row__main">
+                <div className="setting-row__label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <MessageOutlined style={{ color: 'var(--brand)' }} />
+                  HR 回复自动跟聊
+                </div>
+                <div className="setting-row__desc">关闭后只自动发初次招呼语；HR 已有回复的会话转人工处理（跟聊监听同时停止，不会补发招呼语）</div>
+              </div>
+              <div className="setting-row__control">
+                <Switch
+                  checked={config.hrAutoReply !== false}
+                  onChange={(v) => {
+                    setConfig({ hrAutoReply: v });
+                    // 关掉总开关即停在跑监听：不留一个空转的常驻会话页
+                    if (!v) setWatch(false);
+                  }}
+                />
+              </div>
             </div>
 
             <div className="setting-row">

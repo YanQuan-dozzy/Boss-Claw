@@ -26,7 +26,7 @@ const { app } = require('electron');
  * 目录不存在就回落到 userData，行为与打包版一致。
  *
  * 只挂 `tmp/speech` 一处（`desktop-app/tmp/` 已 gitignore）。**不要**挂 `.local/speech`——那目录
- * 随私有仓库分发，几百 MB 模型进去会被提交。
+ * 由本地维护，几百 MB 模型进去会被提交。
  */
 function devRootDir() {
   let packaged = true;
@@ -66,7 +66,7 @@ function manifestPath() { return path.join(rootDir(), 'manifest.json'); }
 
 /**
  * 语音包目录。体积为归档体积（解压后更大；状态里显示归档体积与解压后体积两种口径）。
- * 只放「听」这一包（P2）；「说」（SenseVoice）在 P4 接入。
+ * 只放「听」这一包；「说」（SenseVoice）在接入。
  */
 const PACKS = {
   tts: {

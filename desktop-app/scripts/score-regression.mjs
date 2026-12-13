@@ -26,7 +26,7 @@ async function loadScoringModule() {
         "export * from './src/lib/bossclaw/jobMatch.ts';",
         "export { isLocationExcluded } from './src/lib/bossclaw/locationFilter.ts';",
         "export * from './src/lib/bossclaw/fitLevel.ts';",
-        // 批次 6（审查 #3/#41/#43/#44）新增：AI 维度融合口径、关键词词边界、工作制度否定、脱敏邮箱
+        // 批次 6 新增：AI 维度融合口径、关键词词边界、工作制度否定、脱敏邮箱
         "export { mergeAiDimensions } from './src/lib/bossclaw/matching.ts';",
         "export { keywordHit } from './src/lib/bossclaw/resumeMatch.ts';",
         "export * from './src/lib/bossclaw/workSchedule.ts';",
@@ -115,7 +115,7 @@ const {
 } = mod;
 
 try {
-  // ===== 一、经验：本地不再计算（2026-09-14 口径变更）=====
+  // ===== 一、经验：本地不再计算（口径变更）=====
   // 经验维度已完全交给 AI 五维评估（job-analysis 的 dimensionScores.experience；提示词口径为
   // 「年限不足 → 降到谨慎档，绝不判不推荐」）。本地原先的「解析 JD 要求年限 / 画像经历区间并集」
   // 与相应断言随之删除，改用下面两条断言守住新口径，防止本地经验计算被悄悄加回来。
@@ -180,7 +180,7 @@ try {
   );
 
   // ===== 三之二、JD 学历要求解析：不得把「及以上」升档，不得采信「优先」与薪酬福利句 =====
-  // 真实误拦（2026-10-03）：JD 写「本科及以上学历在读（本科大四、研究生优先）」/ 福利段写
+  // 真实误拦：JD 写「本科及以上学历在读（本科大四、研究生优先）」/ 福利段写
   // 「硕士研究生实习薪资 3500 元/月」，旧实现全文取最高档 → 判成「要求硕士」→ 本科画像被硬拦。
   const bachelorProfile = () => ({
     ...baseProfile(),
@@ -348,7 +348,7 @@ try {
     (v) => typeof v === 'number' && v >= 55
   );
 
-  // ===== 六、AI 维度融合口径（审查 #3）=====
+  // ===== 六、AI 维度融合口径 =====
   // 铁律：AI 分 = 最终分；本地五维只做 UI 展示 + AI 不可用时的兜底，**禁融合**。
   // 原实现把「AI 缺失维」用本地值补齐后一并计入 wSum/wTotal → 本地逐词分以 40% 权重进入总分。
   const localOnly = (over = {}) => ({
@@ -388,7 +388,7 @@ try {
   const dimClamp = mergeAiDimensions({ skill: { score: 120 }, direction: { score: -5 } }, localOnly());
   check('AI 维度分越界被夹到 0-100', [dimClamp.dimensions.skill, dimClamp.dimensions.direction], (v) => v[0] === 100 && v[1] === 0);
 
-  // ===== 七、关键词词边界（审查 #41）：`\b` 对 C# / C++ / .NET 方向性失效 =====
+  // ===== 七、关键词词边界：`\b` 对 C# / C++ / .NET 方向性失效 =====
   check('keywordHit「C#」命中（旧实现 \\b 假阴性）', keywordHit('C#', '熟悉 C# 开发'), true);
   check('keywordHit「C#」不命中 c#abc（右界收紧，原为子串误命中）', keywordHit('C#', 'c#abc 模板'), false);
   check('keywordHit「C++」命中', keywordHit('C++', '要求 C++ 经验'), true);
@@ -399,7 +399,7 @@ try {
   check('keywordHit「React」常规命中', keywordHit('React', 'react 开发经验'), true);
   check('keywordHit 中文仍按子串匹配', keywordHit('前端', '资深前端开发'), true);
 
-  // ===== 八、工作制度否定表述（审查 #44）=====
+  // ===== 八、工作制度否定表述 =====
   check('「非双休」不再被判为双休', detectWorkSchedule({ description: '本岗位非双休' }).detected, false);
   check('「不是双休」不再被判为双休', detectWorkSchedule({ description: '不是双休，介意者勿投' }).detected, false);
   check('「非周末双休」不再被判为双休', detectWorkSchedule({ description: '非周末双休' }).detected, false);
@@ -409,7 +409,7 @@ try {
   check('「非双休 + 每周工作5.5天」→ 硬数字优先', detectWorkSchedule({ description: '非双休，每周工作5.5天' }).label, '每周 5.5 天');
   check('「非双休 + 月休6天」→ 月休优先', detectWorkSchedule({ description: '非双休，月休6天' }).label, '月休 6 天');
 
-  // ===== 九、脱敏：EMAIL_RE 带 /g 的 lastIndex 漂移（审查 #43）=====
+  // ===== 九、脱敏：EMAIL_RE 带 /g 的 lastIndex 漂移 =====
   check(
     '连续两行孤立邮箱都被删除（旧实现漏删第二行 → 明文残留）',
     desensitizeResumeText('a@b.com\nc@d.com\n张三').includes('@'),
@@ -423,7 +423,7 @@ try {
   );
   check('孤立手机号整行删除', desensitizeResumeText('13800138000\n张三').trim(), '张三');
 
-  // ===== 十、HR 活跃度分级（审查 #98）=====
+  // ===== 十、HR 活跃度分级 =====
   // 旧实现 `/在线/` 置于所有判断之前 → 卡片文本里的「在线简历」「在线沟通」都被判为最高活跃（7），
   // 使「仅在线」筛选放行长期不活跃的岗位（浪费每日配额）。
   check('「在线」整段 → 7 级', hrActivityRank('在线'), 7);
@@ -459,7 +459,7 @@ try {
   check('extractSalaryMentions 缺省月工作日 = 双休口径 22 天（200元/天 → 4.4K/月）', extractSalaryMentions('200元/天')[0]?.monthlyK ?? null, 4.4);
   check('显式传单休口径 26 天：200元/天 → 5.2K/月', extractSalaryMentions('200元/天', 26)[0]?.monthlyK ?? null, 5.2);
 
-  // ===== 十二、采集故障范围分类（审查 #83）=====
+  // ===== 十二、采集故障范围分类 =====
   // 队列级 = 账号/环境级 → 整批中止；平台级 = 只收口当前平台。分类错了要么过度阻断、要么带病续跑。
   check('1006 限速 → 平台级（旧实现落到 queue 兜底，一次限速即中止全平台采集）', collectFaultScope(1006), 'platform');
   for (const code of [32, 35, 36, 37, 38]) {

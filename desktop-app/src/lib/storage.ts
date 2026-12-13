@@ -7,7 +7,7 @@ import { discardPendingPersistWrites, persistFailureOf, getLatestPersistSnapshot
 import { isQueueFileMode } from './bossclaw/queueMode';
 import { QUEUE_STORE_KEY, clearQueueStore, getQueueSnapshotText, importQueueData } from './bossclaw/queueRepo';
 
-// ===== 存储键登记表（P2-03：单一事实来源）=====
+// ===== 存储键登记表（单一事实来源）=====
 // 曾被三处重复维护（storage.ts BOSS_CLAW_KEYS / localBackup BACKUP_KEYS / clearAllData 硬编码），
 // 各自漂移导致「导出丢定时任务、备份不含缓存、清空漏键」。现收敛为一张表，按用途派生。
 //  - export：纳入「导出数据/换机导入」（用户珍贵数据）
@@ -24,12 +24,12 @@ export const STORAGE_KEYS: StorageKeySpec[] = [
   { key: 'bossclaw-app', export: true, backup: true, clear: true },
   { key: 'bossclaw-settings-v2', export: true, backup: true, clear: true },
   { key: 'bossclaw-data', export: true, backup: true, clear: true },
-  // schedule 曾缺于导出键（P2-03）：导出数据将丢失全部定时投递/采集任务定义，且导入端静默成功
+  // schedule 曾缺于导出键：导出数据将丢失全部定时投递/采集任务定义，且导入端静默成功
   { key: 'bossclaw-schedule', export: true, backup: true, clear: true },
-  // 技能启用态 / 城市码缓存（P22 补清）
+  // 技能启用态 / 城市码缓存（补清）
   { key: 'bossclaw-skills-v1', export: false, backup: false, clear: true },
   { key: 'bossclaw-city-codes', export: false, backup: false, clear: true },
-  // AI 缓存 / 统计：可重建，不导出不备份，但清空时必须删（P2-02）
+  // AI 缓存 / 统计：可重建，不导出不备份，但清空时必须删
   { key: 'bossclaw-ai-cache-v1', export: false, backup: false, clear: true },
   { key: 'bossclaw-ai-cache-stats', export: false, backup: false, clear: true },
   // 定制历史纳入本地备份；模块排序 / 模板 / 照片仅留在主存储。均不纳入换机导出，清空时删。
@@ -39,7 +39,7 @@ export const STORAGE_KEYS: StorageKeySpec[] = [
   { key: 'bossclaw-resume-photo-v1', export: false, backup: false, clear: true },
   // 数据版本号：豁免（启动迁移依赖此键判断是否重建数据，清空后需经版本重写）
   { key: 'bossclaw-data-version', export: false, backup: false, clear: false },
-  // 运行时日志（P2-05）：从 bossclaw-data 拆出的独立小键。日志为运行时产物、重启即重新累积，
+  // 运行时日志：从 bossclaw-data 拆出的独立小键。日志为运行时产物、重启即重新累积，
   // 不导出不备份；「清空全部数据/恢复出厂」时随业务数据一并清除
   { key: 'bossclaw-runtime-logs', export: false, backup: false, clear: true },
   // 岗位队列（issue #10）：虚拟键 —— 文件模式下数据实际位于 <userData>/queue/queue-store.json，
@@ -60,7 +60,7 @@ export const BACKUP_KEYS = keysWhere((s) => s.backup);
 const LEGACY_KEYS = ['bossclaw-settings'] as const;
 
 /**
- * P3：老备份里简历还在 bossclaw-data，而队列虚拟键（v1）里没有 resume 字段。
+ * 老备份里简历还在 bossclaw-data，而队列虚拟键（v1）里没有 resume 字段。
  * 导入/恢复时把旧简历合并进队列载荷，避免「导入成功但简历丢了」。
  */
 export function mergeLegacyResumeIntoQueueText(queueText: string, legacyDataText: string | null | undefined): string {
@@ -118,7 +118,7 @@ export function exportData(): string {
 
 export async function importData(json: string): Promise<{ ok: boolean; error?: string }> {
   // 顺序很重要：**先解析、再丢弃**。原实现先 discardPendingPersistWrites() 再 JSON.parse——
-  // 一旦解析失败，防抖窗口内的合法待写值已被丢掉，等于「一次失败的导入顺带丢了最近的编辑」（见审查 #45）。
+  // 一旦解析失败，防抖窗口内的合法待写值已被丢掉，等于「一次失败的导入顺带丢了最近的编辑」。
   let data: Record<string, string | null>;
   try {
     data = JSON.parse(json);
@@ -179,7 +179,7 @@ export async function importData(json: string): Promise<{ ok: boolean; error?: s
           pending: Array.isArray(q.pending) ? q.pending : [],
           qualifiedExports: q.qualifiedExports && typeof q.qualifiedExports === 'object' ? q.qualifiedExports : {},
         };
-        // P3：v2 队列载荷里的简历要并回 bossclaw-data（回滚模式只读这个键）
+        // v2 队列载荷里的简历要并回 bossclaw-data（回滚模式只读这个键）
         if (typeof q.resumeText === 'string') legacy.state.resumeText = q.resumeText;
         if (typeof q.resumeFileName === 'string') legacy.state.resumeFileName = q.resumeFileName;
         if (Array.isArray(q.imageResumes)) legacy.state.imageResumes = q.imageResumes;
@@ -207,10 +207,10 @@ export async function importData(json: string): Promise<{ ok: boolean; error?: s
 }
 
 export async function clearAllData(): Promise<void> {
-  // P30：先丢弃 persist 防抖窗口内残留的待写值——否则清空后若窗口内有旧值，reload 前的
+  // 先丢弃 persist 防抖窗口内残留的待写值——否则清空后若窗口内有旧值，reload 前的
   // pagehide flush 会把这些旧状态写回 localStorage，导致「清空/恢复出厂」无效
   discardPendingPersistWrites();
-  // P2-03：清理范围由登记表派生（clear:false 即豁免，如版本号），不再手写键清单
+  // 清理范围由登记表派生（clear:false 即豁免，如版本号），不再手写键清单
   for (const k of keysWhere((s) => s.clear)) localStorage.removeItem(k);
   // 旧版本遗留键也一并清理（如有），防止 reset 失败导致旧数据复活
   for (const k of LEGACY_KEYS) localStorage.removeItem(k);
@@ -219,7 +219,7 @@ export async function clearAllData(): Promise<void> {
 }
 
 // ===== 本地存储用量（issue #10）=====
-// 配额口径（2026-10-27 在本机实测，Electron 42.11.10 + file:// 源，方法见 docs/issue-10-修复记录.md §7）：
+// 配额口径（本机实测：Electron 42.11.10 + file:// 源）：
 //   · 计费单位 = 键名 + 值的 UTF-16 码元总数（不是磁盘字节数）；
 //   · 单源上限 **52,428,800 码元**（= 50 Mi 码元，即常说的「50MB 额度」）：单键最多 52,428,799 字符
 //     （键名占 1），多键加总同样卡在这个数 → 「所有键共用一份额度」；

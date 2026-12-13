@@ -43,14 +43,14 @@ from contextlib import contextmanager
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs, urlencode
+from urllib.parse import urlparse, parse_qs, urlencode, quote
 
 # ===== 平台公共基座（浏览器 / 人类化 / Cookie 按平台持久化）=====
 # BOSS 之外的平台（猎聘/智联/51Job）在 platforms/ 包内实现，复用本基座
 from platforms.common import (
     log, human_delay, human_sleep, type_greeting_human,
     open_browser, goto_stable, load_cookies, save_cookies, clear_cookies, clear_session,
-    load_identity, cookie_file, detect_kernel, PLATFORMS,
+    load_identity, cookie_file, detect_kernel, PLATFORMS, background_mode_default, minimize_platform_windows, set_background_mode,
 )
 import platforms as platform_mods
 # BOSS 隐身通道的「基础求职条件」翻译层（issue #7 第五节）：
@@ -64,7 +64,7 @@ VERSION = '2.2.0'
 
 
 # ============================================================
-# 单次搜索页数上限（issue #7 P2）
+# 单次搜索页数上限（issue #7）
 # ============================================================
 # 历史实现把上限硬编码成 min(5)，用户改配置/改前端都突破不了 5 页，
 # 而「多翻几页才能捞到标题偏离关键词的岗位」是真实需求（issue #7）。
@@ -114,6 +114,86 @@ def boss_api_params(query: str, city: str, page_num: int, filters: dict | None =
     params['scene'] = 1
     params['pageSize'] = 30
     return params
+
+
+# ============================================================
+# BOSS JD 补齐：joblist 无 JD 字段，逐岗调 card.json
+# ============================================================
+# 现象：`joblist.json` 的 jobList 节点带 47 个键但没有 `jobDesc` / `postDescription`
+# → format_jobs 的 description 恒空 → 隐身采集的岗位只能按职位名做 AI 分析
+# （分析理由反复出现「岗位描述为空」）。
+#
+# 参数口径：card.json 接受 `securityId` 或 `encryptJobId`，两者在不同时点/账号下的返回
+# 并不一致（一条实测路径 `securityId` → code 0，另一条 `encryptJobId` → code 17 缺参数）。
+# 因此这里**两个参数都试**：先用节点自带的 securityId，失败再退到节点里的 encryptJobId /
+# encryptBossId；任一返回 code 0 且拿到正文即采用。结论不写死，真机换账号也不会整条链路失效。
+#
+# 护栏（与渲染层 webview 侧「非 BOSS JD 补齐」同设计）：单轮上限 / 连续失败熔断 / 请求间隔；
+# 失败静默跳过，岗位照常入库（宁缺 JD 不丢岗位）。
+JD_FILL_MAX_PER_RUN = 300
+JD_FILL_FAIL_STREAK = 4
+JD_FILL_DESCRIPTION_MAX = 9000
+JD_FILL_GAP_SECONDS = 0.8
+
+
+def _boss_card_queries(j: dict) -> list:
+    """单岗位的 card.json 候选查询串（有序：securityId → encryptJobId）。"""
+    out = []
+    sec = str(j.get('securityId') or '').strip()
+    if sec:
+        out.append(f"securityId={quote(sec, safe='')}")
+    enc = str(j.get('encryptJobId') or j.get('encryptBossId') or '').strip()
+    if enc:
+        out.append(f"encryptJobId={quote(enc, safe='')}")
+    return out
+
+
+def fill_boss_jd(page, raw_jobs):
+    """joblist 原始节点逐岗回填 jobDesc / hrActive（card.json，页面会话内同源带 Cookie）。
+
+    原地写入 j['jobDesc'] / j['hrActive']，返回 (filled, attempted)。
+    单岗失败只计数不抛出 —— JD 是增强信息，绝不让它阻断采集主链路。
+    必须在 open_browser 的 with 块内调用（页面会话关闭后无法同源 fetch）。
+    """
+    filled = attempted = 0
+    streak = 0
+    for j in raw_jobs[:JD_FILL_MAX_PER_RUN]:
+        # 已有 JD（结构变更后 joblist 直接携带）→ 无需补齐
+        if str(j.get('jobDesc') or '').strip():
+            continue
+        queries = _boss_card_queries(j)
+        if not queries:
+            continue
+        if streak >= JD_FILL_FAIL_STREAK:
+            log('⚠️', f'JD 补齐连续失败 {streak} 次，熔断停止（余下岗位按无 JD 入库）')
+            break
+        attempted += 1
+        got = False
+        for qs in queries:
+            try:
+                r = page.evaluate(
+                    "(u) => fetch(u, { credentials: 'include' }).then(x => x.json()).catch(e => ({ error: String(e) }))",
+                    f"/wapi/zpgeek/job/card.json?{qs}",
+                )
+                card = ((r or {}).get('zpData') or {}).get('jobCard') or {}
+                desc = str(card.get('postDescription') or '').strip()
+                if (r or {}).get('code') == 0 and desc:
+                    j['jobDesc'] = desc[:JD_FILL_DESCRIPTION_MAX]
+                    if not str(j.get('hrActive') or '').strip():
+                        j['hrActive'] = str(card.get('activeTimeDesc') or '').strip()
+                    got = True
+                    break
+            except Exception:
+                continue
+        if got:
+            filled += 1
+            streak = 0
+        else:
+            streak += 1
+        human_sleep(JD_FILL_GAP_SECONDS, 0.35, 0.4)
+    if attempted:
+        log('📄', f'JD 补齐（card.json）：成功 {filled} / 尝试 {attempted} 条')
+    return filled, attempted
 
 
 def search_jobs(query: str, city: str, pages: int = 1, os_name: str | None = None,
@@ -197,7 +277,7 @@ def search_jobs(query: str, city: str, pages: int = 1, os_name: str | None = Non
                 if api_result is None:
                     log('❌', 'API evaluate 重试耗尽')
                     break
-                # H-7：fetch 的 .catch(e => ({error: e.message})) 只回 {error}，无 code；
+                # fetch 的 .catch(e => ({error: e.message})) 只回 {error}，无 code；
                 # 原实现 code=None → 收口 `last_code not in (0, None)` 判为「成功但 0 岗位」，
                 # 下游无法区分「确实为空」与「抓取失败」。这里显式置失败码 37。
                 if isinstance(api_result, dict) and api_result.get('error') and api_result.get('code') is None:
@@ -208,7 +288,7 @@ def search_jobs(query: str, city: str, pages: int = 1, os_name: str | None = Non
                 msg = api_result.get('message', '')
                 log('🧾', f'API code={code} msg={str(msg)[:40]}')
                 last_code, last_msg = code, msg
-                # H-7：响应结构异常（有响应但既无 code 也无 error）→ 同样 fail-safe 上报失败，
+                # 响应结构异常（有响应但既无 code 也无 error）→ 同样 fail-safe 上报失败，
                 # 不再当成「成功但 0 岗位」。
                 if code is None:
                     last_code, last_msg = 37, '接口返回缺少 code（响应结构可能已变更）'
@@ -270,6 +350,12 @@ def search_jobs(query: str, city: str, pages: int = 1, os_name: str | None = Non
                 delay = 3 + (page_num % 3)
                 log('⏳', f'等待 {delay}s 再取下一页…')
                 human_sleep(delay, 0.4, 1.5)
+
+        # JD 补齐：仍在页面会话内（with 块未退出），用 joblist 节点自带的
+        # securityId / encryptJobId 逐岗调 card.json 回填 jobDesc / hrActive。
+        # 失败静默，不阻断采集；连续失败会熔断。
+        if last_code in (0, None) and all_jobs:
+            fill_boss_jd(page, all_jobs)
 
     # 保存会话 Cookie（登录态可能已在访问中刷新）
     try:
@@ -341,6 +427,8 @@ def format_jobs(raw_jobs: list) -> list:
             # 此前该字段从未透传 → TS 侧 publishTime 恒为空，priority.ts 的 freshnessPriority
             # 永远返回 0，新鲜度维度实际失效。这里统一转成前端能判级的文本。
             "publishTime": _fmt_publish_time(j.get('lastModifyTime') or j.get('lastModifyTimeStr') or j.get('publishTime')),
+            # card.json 的 activeTimeDesc 回填（fill_boss_jd）；供渲染层 HR 活跃度过滤
+            "hrActive": j.get('hrActive', ''),
             "description": j.get('jobDesc', ''),
             "recruiterName": j.get('bossName', ''),
             "bossTitle": j.get('bossTitle', ''),
@@ -358,7 +446,7 @@ def send_greeting(job_id: str, greeting: str, os_name: str | None = None, send_r
     greeting = str(greeting or '').strip()
     if not greeting:
         return {"ok": False, "code": 400, "message": "招呼语为空，拒绝发送", "sent": False}
-    # P6-06：前端权威长度口径见 greetings.ts::GREETING_MAX_CHARS（200）与 GREETING_LENGTH_RULE；
+    # 前端权威长度口径见 greetings.ts::GREETING_MAX_CHARS（200）与 GREETING_LENGTH_RULE；
     # 此处 800 仅为服务端防御上限（拦截异常超长输入），不承担「内容长度规范」职责。
     if len(greeting) > 800:
         return {"ok": False, "code": 400, "message": "招呼语过长（>800 字），拒绝发送", "sent": False}
@@ -513,7 +601,7 @@ def send_greeting(job_id: str, greeting: str, os_name: str | None = None, send_r
             log('🖱️', f'按钮状态：{state["state"]}')
             if state['state'] == '继续沟通':
                 save_cookies(page.context)
-                # P13（对齐 /chat 气泡确认、AGENTS 2.1）：到此仅为「已建立会话」，API 发送已失败，
+                # 对齐 /chat 气泡确认、AGENTS 2.1 ：到此仅为「已建立会话」，API 发送已失败，
                 # 招呼语**文字气泡未确认**，不得计成功 → 返回非成功，交由 /chat 气泡确认路径处理。
                 log('⚠️', '已建立会话但招呼语气泡未确认（API 发送未成功），不计成功')
                 return {"ok": False, "code": 500, "message": "已建立会话但招呼语气泡未确认（API 发送未成功），请走自动沟通或人工补充", "sent": False}
@@ -532,7 +620,7 @@ def send_greeting(job_id: str, greeting: str, os_name: str | None = None, send_r
             """)
             save_cookies(page.context)
             if final_state['state'] == '继续沟通':
-                # P13：同样未确认招呼语气泡，不计成功
+                # 同样未确认招呼语气泡，不计成功
                 log('⚠️', '已通过页面点击建立会话，但招呼语气泡未确认，不计成功')
                 return {"ok": False, "code": 500, "message": "已建立会话但招呼语气泡未确认，请走自动沟通或人工补充招呼语", "sent": False}
             return {"ok": False, "code": 500, "message": "点击「立即沟通」后状态未变化", "sent": False}
@@ -705,8 +793,12 @@ _CHAT_CONTEXT_SCRIPT = r"""
   };
   const excluded = '[class*="similar-job"],[class*="recommend"],[class*="user-list"],' +
     '[class*="friend-list"],[class*="conversation-list"],[class*="contact-list"]';
+  // 头部候选两代结构（真机取证）：旧版 chat-header / name-box / chat-title；
+  // 新版改版为 top-info-content > user-info-wrap > user-info > base-info > name-content > .name-text
+  // —— 旧候选在新结构 0 命中，identityHeaders 为空集，身份永远读不到 → 500「无法确认」。
   const headers = '.chat-header,[class*="chat-header"],[class*="chatHeader"],.name-box,' +
-    '[class*="chat-title"]';
+    '[class*="chat-title"],.top-info-content,[class*="top-info-content"],.user-info-wrap,' +
+    '.user-info,[class*="user-info"],.name-content,[class*="name-content"]';
   const messages = '.chat-message,.im-list,[class*="chat-message"],[class*="message-list"]';
   const chatPanel = '.chat-conversation,[class*="chat-conversation"],[class*="chat-panel"],' +
     '[class*="chat-window"],[class*="chatWindow"],[class*="geek-chat"]';
@@ -766,8 +858,26 @@ _CHAT_CONTEXT_SCRIPT = r"""
     }
     return found.size === 1 ? Array.from(found)[0] : '';
   };
+  // 新版结构（真机）：公司名是 .name-text 的**无类名兄弟 span**（其后才是
+  // base-title/position-name/salary/city 等带类名标签）——按兄弟关系兜底取第一个。
+  const companyNewStyle = () => {
+    const found = new Set();
+    for (const header of identityHeaders) {
+      for (const nt of header.querySelectorAll('.name-text')) {
+        const scope = nt.parentElement;
+        if (!scope) continue;
+        for (const sib of scope.querySelectorAll('span')) {
+          if (sib === nt || sib.matches('.name-text,.base-title,.position-name,.salary,.city,.time')) continue;
+          if (!visible(sib)) continue;
+          const v = (sib.textContent || '').trim();
+          if (v && v.length >= 2 && v.length <= 30) { found.add(v); break; }
+        }
+      }
+    }
+    return found.size === 1 ? [...found][0] : '';
+  };
   return {found: true, recruiter: values('.name-text,[class*="chat-title"] .name,[class*="friend-name"]'),
-    company: values('.name-box span:nth-child(2),[class*="company-name"]')};
+    company: values('.name-box span:nth-child(2),[class*="company-name"]') || companyNewStyle()};
 }
 """
 
@@ -1059,6 +1169,30 @@ def _comparable_identity(value: str) -> str:
     return _norm_identity(text)
 
 
+def _truncated_prefix(value: str) -> str:
+    """截断值（含 …）取省略号前的可见前缀；不足 2 字返回 ''（1 字前缀不构成证据）。"""
+    text = str(value or '')
+    for mark in ('…', '...', '截断显示'):
+        if mark in text:
+            head = text.split(mark, 1)[0].strip()
+            return head if len(head) >= 2 else ''
+    return ''
+
+
+def _identity_matches(expected_key: str, exp_raw: str, act_raw: str) -> bool:
+    """单维度匹配（入参是**原始值**，截断信息不能先被归一抹掉）：完整相等；
+    或 actual 截断但前缀是 expected 的开头（放宽）。
+
+    截断放宽的边界：前缀 ≥2 字且 expected 以其开头。1 字前缀不匹配（重名率过高）；
+    冲突判定仍只认「两个完整值明确不等」，不因截断误报冲突。"""
+    exp = _comparable_identity(exp_raw)
+    act = _comparable_identity(act_raw)
+    if exp and act:
+        return exp == act
+    prefix = _truncated_prefix(act_raw)
+    return bool(exp) and bool(prefix) and exp.startswith(prefix)
+
+
 def _resolve_target_conflict(expected: dict, actual: dict) -> bool:
     """A mismatch in either available, complete identity field is a conflict."""
     for expected_key, actual_key in (('recruiterName', 'recruiter'), ('company', 'company')):
@@ -1070,26 +1204,51 @@ def _resolve_target_conflict(expected: dict, actual: dict) -> bool:
     return False
 
 
-def _chat_target_error(expected: dict | None, actual: dict) -> dict | None:
-    """Fail closed when no complete identity field can verify the target."""
+def _chat_target_error(expected: dict | None, actual: dict, page_url: str = '') -> dict | None:
+    """Fail closed when no complete identity field can verify the target.
+
+    两种放宽（红线内）：
+      · job_detail 弹窗形态（页面仍在岗位详情页，面板由「该岗位立即沟通」打开——
+        入口本身就是强身份证据）且 expected 双字段全空 → 放行；
+      · actual 截断（面板宽度不够显示全名）→ 前缀 ≥2 字且 expected 以其开头即匹配。
+    602 冲突口径不变（只认两个完整值明确不等）。500 返回体带 identityProbe 诊断
+    （读到什么/页面形态/期望值），渲染层写入岗位 error 供用户自查。"""
     expected = expected or {}
     if _resolve_target_conflict(expected, actual):
         return {"ok": False, "code": 602, "conflict": True, "sent": False,
                 "message": "当前聊天 HR/公司与目标冲突，已暂停发送"}
+    matched = False
     for exp_key, act_key in (('recruiterName', 'recruiter'), ('company', 'company')):
-        exp = _comparable_identity(expected.get(exp_key))
-        act = _comparable_identity(actual.get(act_key))
-        if exp and exp == act and (exp_key != 'company' or len(exp) >= 2):
-            return None
+        if _identity_matches(exp_key, str(expected.get(exp_key) or ''), str(actual.get(act_key) or '')) \
+                and (exp_key != 'company' or len(_comparable_identity(expected.get(exp_key))) >= 2):
+            matched = True
+            break
+    if matched:
+        return None
+    exp_name = _comparable_identity(expected.get('recruiterName'))
+    exp_company = _comparable_identity(expected.get('company'))
+    on_job_detail = 'job_detail' in str(page_url or '')
+    if on_job_detail and not exp_name and not exp_company:
+        log('ℹ️', '岗位详情页弹窗沟通且无期望身份：按岗位入口证据放行（面板身份读不到不影响）')
+        return None
+    probe = {
+        "recruiter": str(actual.get('recruiter') or ''),
+        "company": str(actual.get('company') or ''),
+        "pageUrl": str(page_url or '')[:160],
+        "expectedRecruiter": str(expected.get('recruiterName') or ''),
+        "expectedCompany": str(expected.get('company') or ''),
+    }
     return {"ok": False, "code": 500, "sent": False,
-            "message": "无法确认当前聊天目标身份，已暂停，请人工核对"}
+            "message": "无法确认当前聊天目标身份，已暂停，请人工核对",
+            "identityProbe": probe}
 
 
 def _read_hr_friend_context(page) -> dict:
     """读取 HR 发来的消息与完整对话历史（对齐 AI-BossJob getLastFriendMessageText / hasHRResponded）。
 
     返回：
-      - count：HR 侧消息条数（兼容旧判定）
+      - count：**真实（非系统）** HR 消息条数——只有平台通知的会话必须为 0，
+        否则会被误判「已建立会话」走 701 跳过打招呼直接关窗
       - last：最新一条**非系统提示**的 HR 消息文本（无则 ''）
       - history：双方最近消息（按时序，早→晚），元素 {fromHr, text, sys}，用于多轮 AI 跟聊
       - needs_reply：最后一条「非系统」消息是 HR 发的（= 在等我回复，对齐 ghost-job 的 unanswered()）
@@ -1105,7 +1264,10 @@ def _read_hr_friend_context(page) -> dict:
                 .filter(el => el.getBoundingClientRect().width > 0);
             const clean = (s) => (s || '').replace(/[\\u200b-\\u200d\\ufeff\\u2060]/g, ' ').trim().replace(/\\s+/g, ' ').slice(0, 800);
             // BOSS 系统/提示类消息（打招呼确认、等待回复、简历被查看等）：不计入「真实消息」判定
-            const sysRe = /已向(TA|.{1,6})打了招呼|等待对方回复|请耐心等待|BOSS推荐|简历已被查看|系统消息|非常抱歉|未读/;
+            // 实证补「竞争者 PK」通知（三岗位全被它劫持：被当 HR 真实消息 → needs_reply=true →
+            // 首次打招呼被分流成「跟聊回复」→ 等外部 Agent → 什么都不发）。
+            // 只用平台通知特有短语，避免误杀真人 HR 消息（如 HR 自己说「很多人投递」不算系统）。
+            const sysRe = /已向(TA|.{1,6})打了招呼|等待对方回复|请耐心等待|BOSS推荐|简历已被查看|系统消息|非常抱歉|未读|你与该职位竞争者|竞争者PK|超过竞争者|查看详细分析/;
             const history = [];
             let friendCount = 0;
             let last = '';
@@ -1119,9 +1281,12 @@ def _read_hr_friend_context(page) -> dict:
                 if (!s) continue; // 纯系统卡片没有文字，跳过
                 const sys = sysRe.test(s);
                 history.push({ fromHr: !!fromHr, text: s, sys: sys });
-                if (fromHr) {
+                // count 只认**真实** HR 消息（系统通知不计）——否则「会话里只有 PK 通知」
+                // 会被误判成「已建立会话」（count>0 且无需回复 → 701 跳过打招呼直接关窗，
+                // 用户实测：窗口开了、啥也没输入、还标记完成）。history 仍保留系统条目供上下文。
+                if (fromHr && !sys) {
                     friendCount += 1;
-                    if (!sys) last = s;
+                    last = s;
                 }
             }
             return { count: friendCount, last: last, history: history.slice(-30) };
@@ -1619,13 +1784,17 @@ def chat_greeting(job_id: str, greeting: str, os_name: str | None = None,
                     "external": bool(err.get('external'))}
 
         try:
-            target_page.bring_to_front()
+            # 后台模式下窗口已最小化，bring_to_front 会把窗口拉回前台违背后台化目标；
+            # 仅「可见模式」需要（多标签时把沟通页带到最前，方便用户围观）。
+            if not background_mode_default():
+                target_page.bring_to_front()
         except Exception:
             pass
 
         # A panel must supply comparable identity evidence, not a recommendation
         # elsewhere in the document. Missing evidence is not permission to send.
-        target_error = _chat_target_error(expected, _chat_header_identity(target_page, require_marked=True))
+        target_error = _chat_target_error(expected, _chat_header_identity(target_page, require_marked=True),
+                                          page_url=target_page.url)
         if target_error:
             save_cookies(page.context)
             return target_error
@@ -1681,7 +1850,8 @@ def chat_greeting(job_id: str, greeting: str, os_name: str | None = None,
                 attachment_error = {"ok": False, "code": 500,
                                     "message": "文字已确认发送，但聊天面板已变化，未发送附件"}
             else:
-                attachment_error = _chat_target_error(expected, _chat_header_identity(target_page, require_marked=True))
+                attachment_error = _chat_target_error(expected, _chat_header_identity(target_page, require_marked=True),
+                                                      page_url=target_page.url)
             if attachment_error:
                 save_cookies(page.context)
                 return {**attachment_error, "sent": True}
@@ -1726,7 +1896,7 @@ def chat_greeting(job_id: str, greeting: str, os_name: str | None = None,
 # ============================================================
 def do_login(timeout: int = 180, os_name: str | None = None) -> dict:
     log('🔐', '打开登录窗口，请用手机 BOSS App 扫码')
-    with open_browser(os_name=os_name, headless=False, platform='boss') as page:
+    with open_browser(os_name=os_name, headless=False, platform='boss', background=False) as page:
         cookies = load_cookies()
         if cookies:
             try:
@@ -2223,7 +2393,7 @@ class CamoufoxHandler(BaseHTTPRequestHandler):
         if not _token_ok(self.server.token, token):
             return self._send(403, {"ok": False, "error": "token denied"})
         if parsed.path == '/status':
-            # 平台名归一化口径与 do_POST 一致（审查 #49）：原实现只 .strip() 不 .lower()，
+            # 平台名归一化口径与 do_POST 一致：原实现只 .strip() 不 .lower()，
             # 客户端传 "BOSS" / "Boss " 时 engine_status 拿不到对应注册项，静默回落到默认状态。
             platform = str(parse_qs(parsed.query).get('platform', ['boss'])[0] or 'boss').strip().lower() or 'boss'
             payload = engine_status(platform)
@@ -2237,6 +2407,10 @@ class CamoufoxHandler(BaseHTTPRequestHandler):
             return self._send(403, {"ok": False, "error": "token denied"})
         body = self._read_body()
         platform = str(body.get('platform') or 'boss').strip().lower() or 'boss'
+        # 窗口后台化开关：渲染层设置随每次请求下发；桥常驻、env 只读一次，
+        # 请求级应用才能「改设置立即生效」。login/view 用 background=False 不受影响。
+        if 'background' in body:
+            set_background_mode(bool(body.get('background')))
         if platform not in PLATFORMS:
             return self._send(400, {"ok": False, "error": f"不支持的平台：{platform}"})
 
@@ -2244,7 +2418,7 @@ class CamoufoxHandler(BaseHTTPRequestHandler):
             if parsed.path == '/search':
                 query = str(body.get('query') or '').strip()
                 city = str(body.get('city') or '101010100').strip()
-                # issue #7 P2：上限由 clamp_pages() 统一收口（默认 10，BOSSCLAW_MAX_SEARCH_PAGES 可覆盖）
+                # issue #7：上限由 clamp_pages() 统一收口（默认 10，BOSSCLAW_MAX_SEARCH_PAGES 可覆盖）
                 pages = clamp_pages(body.get('pages'))
                 os_name = body.get('os') or None
                 # 设置页「基础求职条件」（全平台共用）：猎聘/智联/前程无忧 由 platforms.filters
@@ -2339,6 +2513,36 @@ class CamoufoxHandler(BaseHTTPRequestHandler):
                 _release_watch_before_clear(platform)
                 clear_session(platform)
                 return self._send(200, {"ok": True, "loggedIn": False})
+
+            # 隐身查看岗位：用隐身浏览器的登录态打开任意岗位/页面 URL。
+            # 动机：「打开岗位」原走系统浏览器（无隐身 Cookie → 要求重复登录）。
+            # 用户主动查看 → 窗口必须可见（background=False，不受后台化开关影响）。
+            # 与自动动作共用 profile：占用时 open_browser 自动降级一次性 profile（Cookie 仍注入）。
+            if parsed.path == '/view':
+                url = str(body.get('url') or '').strip()
+                if not url.startswith(('http://', 'https://')):
+                    return self._send(400, {"ok": False, "error": "缺少合法 url"})
+                os_name = body.get('os') or None
+                try:
+                    with open_browser(os_name=os_name, headless=False, platform=platform, background=False) as vpage:
+                        cookies = load_cookies(platform)
+                        if cookies:
+                            try:
+                                vpage.context.add_cookies(cookies)
+                            except Exception as e:
+                                log('⚠️', f'[{platform}] view 注入 Cookie 失败：{e}')
+                        vpage.goto(url, wait_until="domcontentloaded", timeout=30000)
+                        # 等用户看完自行关窗（窗口关闭 → page.is_closed）；兜底自动关须早于
+                        # 渲染层 fetch 的 240s 超时（否则渲染层已放弃、窗口还锁着 profile）。
+                        deadline = time.time() + 230
+                        while time.time() < deadline and not vpage.is_closed():
+                            time.sleep(1.0)
+                        result = {"ok": True, "viewed": True,
+                                  "closed": vpage.is_closed(),
+                                  "message": "查看结束（窗口已关闭或到达 5 分钟上限）"}
+                    return self._send(200, result)
+                except Exception as e:
+                    return self._send(200, {"ok": False, "error": f'隐身查看失败：{str(e)[:120]}'})
 
             # 常驻「AI 跟聊」会话监听：start / scan / open / send / stop / status
             # 命令在单线程执行器内串行执行（Playwright 线程亲和）；浏览器操作较慢，给足超时。
@@ -2452,7 +2656,7 @@ def engine_status(platform: str = 'boss') -> dict:
         "cookies": cf.exists(),
         "cookieCount": cookie_count,
         "loggedIn": logged_in,
-        # issue #7 P2：单次搜索页数上限（前端用它渲染输入框上限，避免两处各写一个 5）
+        # issue #7：单次搜索页数上限（前端用它渲染输入框上限，避免两处各写一个 5）
         "maxPages": max_search_pages(),
         "message": "",
     }

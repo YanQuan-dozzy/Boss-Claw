@@ -12,7 +12,6 @@ import {
   Empty,
   Input,
   Modal,
-  Popconfirm,
   Space,
   Switch,
   Typography,
@@ -335,8 +334,20 @@ export default function Directions() {
 
   const onDelete = (id: string) => {
     const it = items.find((i) => i.id === id);
-    update(items.filter((i) => i.id !== id));
-    message.success(it ? `已删除方向：${it.name}` : '已删除方向');
+    if (!it) return;
+    // 用 Modal.confirm 而非 Popconfirm：系统开启「减少动画」时 rc-trigger 的 ready 卡在 false，
+    // 气泡停在屏幕外（实测 bounds x=-25610，取消按钮点不到），用户点删除毫无反馈。
+    Modal.confirm({
+      title: `删除投递方向「${it.name}」？`,
+      content: '删除后可在「根据画像更新」中重新生成画像方向。',
+      okText: '删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: () => {
+        update(items.filter((i) => i.id !== id));
+        message.success(`已删除方向：${it.name}`);
+      },
+    });
   };
 
   const onAddCustom = () => {
@@ -473,22 +484,15 @@ export default function Directions() {
                   </div>
                   <div className="direction-card__meta">
                     <span className="direction-rank-badge" title="方向优先级排名">#{it.priority}</span>
-                    <Popconfirm
-                      title="删除投递方向"
-                      description={`确定要删除「${it.name}」吗？删除后可在「根据画像更新」中重新生成画像方向。`}
-                      onConfirm={() => onDelete(it.id)}
-                      okText="删除"
-                      cancelText="取消"
-                      okButtonProps={{ danger: true }}
-                    >
-                      <Button
-                        size="small"
-                        type="text"
-                        icon={<DeleteOutlined />}
-                        aria-label="删除方向"
-                        className="direction-card__delete"
-                      />
-                    </Popconfirm>
+                    {/* 确认走 onDelete 内的 Modal.confirm（不用 Popconfirm，原因见该函数注释） */}
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<DeleteOutlined />}
+                      aria-label="删除方向"
+                      className="direction-card__delete"
+                      onClick={() => onDelete(it.id)}
+                    />
                   </div>
                 </div>
               }

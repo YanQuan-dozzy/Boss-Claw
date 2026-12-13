@@ -1,6 +1,6 @@
 // ipc-channel-parity.mjs —— IPC 通道清单一致性回归
 //
-// 背景（2026-10-21 分模块审查 B-4）：
+// 背景：
 //   `electron/preload/app.cjs` 的 `ALLOWED_IPC_CHANNELS` 文件头写着「表 = main.cjs / electron/*.cjs
 //   中出现的全部 jc: 通道」。审查时实测主进程注册 116 个、白名单 113 个，缺
 //   `jc:save-pdf-batch` / `jc:save-pdf-batch-cancel` / `jc:save-pdf-batch-progress`

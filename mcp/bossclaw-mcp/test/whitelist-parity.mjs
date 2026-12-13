@@ -1,4 +1,4 @@
-// 白名单双源一致性断言（审查 H10 / P6-08）：
+// 白名单双源一致性断言：
 // MCP 侧 control.mjs 的 RENDERER_ACTIONS 是 controlRuntime.ts::handlers 的手抄副本，
 // 注释自称「唯一权威在 TS」却无断言守护 → 漂移静默积累。本测试固化差集检查：
 //   断言 1：MCP RENDERER_ACTIONS ⊆ TS handlers（防「调了必失败」的幽灵动作）

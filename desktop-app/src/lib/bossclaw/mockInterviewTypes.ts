@@ -123,7 +123,7 @@ export const MOCK_RUBRIC_VERSION = 1;
 
 /**
  * 可出题的最短 JD（字符数）。
- * **单源常量**（审查 2026-10-21 C-10）：startInterview 的硬门槛、导入弹窗的「JD 质量」提示、
+ * **单源常量**：startInterview 的硬门槛、导入弹窗的「JD 质量」提示、
  * 配置态的字数提示三处共用，改一处即全局生效 —— 此前是两份字面量 + 一句「改一处必须改两处」的注释。
  */
 export const MOCK_MIN_JD_CHARS = 30;
@@ -208,7 +208,7 @@ export const MOCK_DEFAULT_CONFIG: MockInterviewConfig = {
   phase1Count: 4,
   phase2Count: 3,
   answerMode: 'text',
-  // P2 起默认自动朗读题干；语音包未安装时页面会引导安装并静默降级为文字
+  // 默认自动朗读题干；语音包未安装时页面会引导安装并静默降级为文字
   readAloud: true,
   voiceId: 'zf_001',
   speechRate: 1,

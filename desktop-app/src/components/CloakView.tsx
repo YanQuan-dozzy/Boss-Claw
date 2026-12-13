@@ -4,7 +4,7 @@
 // persistent Page) instead of Electron <webview>. API shape (WebviewApi) matches
 // BrowserView so Workbench.tsx needs zero changes.
 //
-// 2026-09-08 增量：
+// 增量：
 //   1. 多平台适配：新标签/引擎标签跟随 Platforms 启用状态，可在 Boss/猎聘/智联/前程无忧间切换。
 //   2. 事件流面板美化：标题渐变卡 + Empty 空状态 + 等宽 chip 事件行。
 //   3. 自动启动引擎：刷新/前进/后退/新建标签/地址栏前往统一经 ensureCloakEngine()，
@@ -111,7 +111,7 @@ export default function CloakView(props: Props) {
   });
   const { tabs, activeId } = state;
 
-  // P18：回调 ref（与 BrowserView 一致）。订阅仅挂载一次，事件回调经 ref 取最新 props，避免 stale closure。
+  // 回调 ref（与 BrowserView 一致）。订阅仅挂载一次，事件回调经 ref 取最新 props，避免 stale closure。
   const callbacksRef = useRef({ onNavigate, onJoinTask, onJobExtracted, onJobListExtracted, onApplyStage, onLoginState, onCollectProgress, onCollectDone });
   useEffect(() => {
     callbacksRef.current = { onNavigate, onJoinTask, onJobExtracted, onJobListExtracted, onApplyStage, onLoginState, onCollectProgress, onCollectDone };
@@ -131,7 +131,7 @@ export default function CloakView(props: Props) {
   useEffect(() => { engineRef.current = engine; }, [engine]);
   // 启动锁：异步入口并发去重（多按钮同时点只触发一次 cloakStart）
   const startingRef = useRef(false);
-  // 挂载标记（审查 #91）：轮询等待类循环必须在组件卸载后立即退出 ——
+  // 挂载标记：轮询等待类循环必须在组件卸载后立即退出 ——
   // 否则切页/关标签后仍会继续每 200ms 轮询（最长 90s），并向已卸载组件写状态。
   const aliveRef = useRef(true);
   useEffect(() => () => { aliveRef.current = false; }, []);
@@ -333,7 +333,7 @@ export default function CloakView(props: Props) {
   }, []);
 
   const closeTab = useCallback((id: string) => {
-    // 审查 #90：IPC（关闭 launcher 侧页面）**不得放在 setState 更新器内**——
+    // IPC（关闭 launcher 侧页面）**不得放在 setState 更新器内**——
     //  ① React 18 StrictMode 会双调用更新器 → 同一页面被 close 两次；
     //  ② 并发渲染下更新器可能被丢弃/重放 → 出现「页面关了但标签还在」（或反之）的 UI 与实际不一致。
     // 改为：更新器保持**纯函数**（只算新状态），IPC 在更新器之外、以「已提交状态」的镜像 tabsRef 做前置判断。
@@ -361,7 +361,7 @@ export default function CloakView(props: Props) {
 
   const createTab = useCallback((url: string, title: string, activate: boolean): string => {
     const tab = makeTab(url, title);
-    // 审查 #90：超限淘汰的「待关闭页面」必须先算出来（基于已提交状态镜像），
+    // 超限淘汰的「待关闭页面」必须先算出来（基于已提交状态镜像），
     // IPC 放在更新器之外 —— 理由同 closeTab。
     const cur = tabsRef.current;
     let victimId: string | null = null;

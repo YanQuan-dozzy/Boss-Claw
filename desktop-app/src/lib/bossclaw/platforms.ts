@@ -157,7 +157,7 @@ export const PLATFORM_IDS = Object.keys(PLATFORM_META) as JobPlatform[];
 
 /**
  * 各平台每日投递「硬上限」（平台侧约束，超过会被平台限流/风控）：
- * 智联简历投递平台侧约 100 次/日（来源：docs/使用注意事项.md「平台限制」），其余平台无明确侧限，
+ * 智联简历投递平台侧约 100 次/日（来源：使用注意事项「平台限制」），其余平台无明确侧限，
  * 回退到全局防封号上限 SAFETY_LIMITS.MAX_SAFE_DAILY=150。上限按「适配各个平台数字」逐平台收窄。
  */
 export const PLATFORM_DAILY_CAPS: Partial<Record<JobPlatform, number>> = {
@@ -180,7 +180,7 @@ export const PLATFORM_DEFAULT_DAILY_TARGET: Record<JobPlatform, number> = {
 export function platformDailyCap(platform: JobPlatform): number {
   const side = PLATFORM_DAILY_CAPS[platform];
   // 封顶一律引用 SAFETY_LIMITS.MAX_SAFE_DAILY（**不得再写字面量**）——否则将来调低该上限时，
-  // 这里的 150 会静默突破硬上限，形成「改了 safety.ts 却看不出效果」的假设置（见审查 #82）。
+  // 这里的 150 会静默突破硬上限，形成「改了 safety.ts 却看不出效果」的假设置。
   const cap = side && side > 0 ? side : SAFETY_LIMITS.MAX_SAFE_DAILY;
   return Math.max(1, Math.min(cap, SAFETY_LIMITS.MAX_SAFE_DAILY));
 }
@@ -292,7 +292,7 @@ const PLATFORM_FAULT_CODES = new Set([31, 400, 403, 404, 500, 501, 600, 1006]);
 /**
  * 采集失败码 → 影响范围（无码/0 视为无故障，返回 'platform' 不影响后续平台）。
  *
- * ⚠️ **1006（限速）必须归平台级**（审查 #83）：其语义是「平台侧临时退避、可重试」
+ * ⚠️ **1006（限速）必须归平台级**：其语义是「平台侧临时退避、可重试」
  * （见 `safety.ts::CODE_MAP[1006]`：`retryable: true`，冷却 10 分钟）。原实现两侧集合都没有它
  * → 落到末尾的 `return 'queue'` 兜底 → **一次偶发限速就中止全部平台的采集批次**（过度阻断：
  * 明明是单平台限速，却把其它平台的正常采集一起停掉）。归平台级后只收口当前平台，其余平台继续。

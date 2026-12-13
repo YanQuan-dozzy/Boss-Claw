@@ -1,10 +1,10 @@
 // 一次性迁移：把 bossclaw-data 里的队列 / 简历迁到 <userData>/queue/
-// 依据 docs/存储迁移方案.md §3 / §7 P3 —— 顺序必须是「先写文件 → 读回校验 → 再剥离 localStorage」，
+// 顺序必须是「先写文件 → 读回校验 → 再剥离 localStorage」，
 // 任何一步失败都保持 localStorage 原样并退回旧路径，绝不做「两边各写一半」。
 //
 // 两个迁移各自幂等、可独立重试：
 //   · 队列（pending / qualifiedExports）→ v1 起就存在，标记 bossclaw-queue-migration-v1；
-//   · 简历（resumeText / resumeFileName / imageResumes）→ P3 新增，标记 bossclaw-resume-migration-v1。
+//   · 简历（resumeText / resumeFileName / imageResumes）→ 新增，标记 bossclaw-resume-migration-v1。
 // 分开的原因是老用户已经打过队列标记，若共用标记会被直接跳过、简历永远迁不出去。
 import { electronApi } from '@/lib/electronApi';
 import { reportExternalFailure } from '@/lib/persistSafe';
@@ -216,7 +216,7 @@ export async function migrateQueueFromLocalStorageIfNeeded(): Promise<{ migrated
 }
 
 /**
- * 简历迁移（P3）：老用户此前已迁过队列、简历仍留在 bossclaw-data 的情况。
+ * 简历迁移：老用户此前已迁过队列、简历仍留在 bossclaw-data 的情况。
  * 用当前文件里的 pending / qualifiedExports + 旧简历拼一份全量载荷重写一次，
  * 读回校验通过后再剥离 localStorage。
  */

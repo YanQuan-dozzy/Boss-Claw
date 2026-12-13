@@ -22,7 +22,7 @@ const { execFileSync } = require('child_process');
 //   3) npm 包 rcedit 的默认下载位置（node_modules .cache / electron-builder 缓存）；
 //   4) electron-builder 本地缓存 Cache/winCodeSign/<hash>/rcedit-x64.exe（最常见的离线来源，按 hash 目录扫描）。
 //
-// 审查 #117：候选 3/4 依赖「本机曾成功下载过 winCodeSign」。干净 CI / 新机首次打包时可能**一个都不存在**，
+// 候选 3/4 依赖「本机曾成功下载过 winCodeSign」。干净 CI / 新机首次打包时可能**一个都不存在**，
 // 此时旧实现直接 `throw` → **整个打包中断**（且 rcedit npm 包**不自带** rcedit-x64.exe：v4/v5 均为
 // JS 包装器，运行时才下载，官方已标记 deprecated → 「把它加进 devDependencies」并不能修复本问题）。
 // 故改为**默认 fail-soft**：找不到 rcedit 时打印醒目告警并继续打包（产出可用的安装包，仅 exe 图标/描述
@@ -83,7 +83,7 @@ exports.default = async function (context) {
 
   const rcedit = findRcedit();
   if (!rcedit) {
-    // 审查 #117：默认 fail-soft（见上方 findRcedit 注释）。严格模式由 BOSSCLAW_REQUIRE_ICON 开启。
+    // 默认 fail-soft（见上方 findRcedit 注释）。严格模式由 BOSSCLAW_REQUIRE_ICON 开启。
     const strict = /^(1|true|yes)$/i.test(String(process.env.BOSSCLAW_REQUIRE_ICON || ''));
     const msg = `[after-pack-win-icon] ${RCEDIT_HINT}`;
     if (strict || process.env.RCEDIT_EXE) {

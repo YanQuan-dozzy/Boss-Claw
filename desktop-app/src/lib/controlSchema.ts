@@ -1,6 +1,6 @@
-// 控制桥能力描述（P1-6）—— schema 是「能力真源」，不是文档
+// 控制桥能力描述—— schema 是「能力真源」，不是文档
 //
-// 背景（docs/对标调研与优化方案-2026-12-01.md P1-6）：
+// 背景：
 //   此前外部 agent 只能靠读文档猜有哪些 action；错误也只是 `{ ok:false, error }`，
 //   401/400/404/500 与自然语言错误混在一起。对标 boss-agent-cli 的七键信封 +
 //   `NOT_SUPPORTED` / `COMPLIANCE_BLOCKED` 结构化错误码，规范度差距明显。
@@ -45,6 +45,29 @@ export type ControlErrorCode = keyof typeof CONTROL_ERROR_CODES;
 export const ACTION_SPECS: Record<string, ActionSpec> = {
   state: { action: 'state', risk: 'read', summary: '读取实时状态快照（计数 / 配置摘要 / 当前任务）' },
   schema: { action: 'schema', risk: 'read', summary: '返回本能力描述（action 清单 / 参数 / 风险等级）', returns: '与 GET /schema 同一份数据' },
+  // ===== ops 组（只读）：外部 agent 排障用，不必再让用户截图 =====
+  logs: {
+    action: 'logs', risk: 'read',
+    summary: '读取运行日志（含沟通日志），可按级别 / 时间过滤；只读、不改任何状态',
+    params: {
+      level: 'string?，info | warn | error',
+      since: 'number?，毫秒时间戳（只返回该时刻之后的记录）',
+      limit: 'number?，1–500，默认 100（取最新的一批）',
+      chat: 'boolean?，false 时不返回沟通日志',
+    },
+    returns: '{ logs, chatLogs, total, filter }',
+  },
+  configGet: {
+    action: 'configGet', risk: 'read',
+    summary: '读取当前配置（apiKey 只回掩码）；可只取指定字段',
+    params: { keys: 'string[]?，需要返回的配置字段名；省略则返回完整配置' },
+    returns: '{ config, missing }',
+  },
+  patrol: {
+    action: 'patrol', risk: 'read',
+    summary: '巡检：引擎 / 登录 / 风控 / 浏览器 / 队列一次汇总，返回阻塞项与提示（只读，不改状态）',
+    returns: '{ ok, issues[{severity,code,message}], checks }',
+  },
 
   navigate: { action: 'navigate', risk: 'write', summary: '切换应用内页面', params: { route: 'string，侧栏 NAV_ITEMS 的 key（如 workbench / resume / stats）' } },
   setTheme: { action: 'setTheme', risk: 'write', summary: '切换主题', params: { theme: 'string，light | dark | system' } },
@@ -82,7 +105,7 @@ export const ACTION_SPECS: Record<string, ActionSpec> = {
   agentSubmit: { action: 'agentSubmit', risk: 'write', summary: '提交代答结果（仍需过既有校验链）', params: { id: 'string', content: 'string' } },
   agentCancel: { action: 'agentCancel', risk: 'write', summary: '取消一个代答任务', params: { id: 'string', reason: 'string?' } },
 
-  browserSearch: { action: 'browserSearch', risk: 'read', summary: '在内置浏览器打开平台搜索页', params: { query: 'string', city: 'string?', page: 'number?', pageSize: 'number?' } },
+  browserSearch: { action: 'browserSearch', risk: 'read', summary: '读取岗位列表（BOSS 官方 joblist；platform 仅支持 boss）', params: { query: 'string', city: 'string?', page: 'number?', pageSize: 'number?', platform: 'string?，boss | liepin | zhaopin | job51（仅 boss 有同源列表接口，其余平台回错）' } },
   browserOpenJob: { action: 'browserOpenJob', risk: 'write', summary: '打开岗位详情（须过 browserWhitelist）', params: { url: 'string', tabId: 'string?' } },
   browserReadPage: { action: 'browserReadPage', risk: 'read', summary: '读取当前页面正文（12k 上限）/ 标题 / 链接', params: { tabId: 'string?' } },
   browserReadJob: { action: 'browserReadJob', risk: 'read', summary: '按加密岗位号读取岗位详情', params: { encryptJobId: 'string' } },
@@ -96,8 +119,8 @@ export const ACTION_SPECS: Record<string, ActionSpec> = {
   uiClick: { action: 'uiClick', risk: 'sensitive', summary: '点击界面元素（app 作用域禁高危控件）', params: { scope: 'string，app | webview', selector: 'string?', label: 'string?', index: 'number?' } },
   uiType: { action: 'uiType', risk: 'sensitive', summary: '向输入框输入文本', params: { scope: 'string', selector: 'string?', into: 'string?', label: 'string?', index: 'number?', value: 'string', clear: 'boolean?' } },
   uiSubmit: { action: 'uiSubmit', risk: 'sensitive', summary: '提交表单（等价回车 / 点提交）', params: { scope: 'string', selector: 'string?', label: 'string?' } },
-  uiScroll: { action: 'uiScroll', risk: 'write', summary: '滚动容器或页面', params: { scope: 'string', selector: 'string?', dy: 'number?', to: 'number?' } },
-  uiWait: { action: 'uiWait', risk: 'read', summary: '等待一段时间或等待元素出现', params: { ms: 'number?', selector: 'string?', timeoutMs: 'number?' } },
+  collect: { action: 'collect', risk: 'write', summary: '触发搜索采集并核验是否真的采到（指纹未变化 = 未生效，带原因）', params: { label: 'string?，按钮文案，默认「搜索采集」', waitMs: 'number?，核验窗口 15–120s，默认 60000' } },
+  uiScroll: { action: 'uiScroll', risk: 'write', summary: '滚动容器或页面', params: { scope: 'string', selector: 'string?', dy: 'number?', to: 'number?' } },  uiWait: { action: 'uiWait', risk: 'read', summary: '等待一段时间或等待元素出现', params: { ms: 'number?', selector: 'string?', timeoutMs: 'number?' } },
 
   autochatStart: { action: 'autochatStart', risk: 'sensitive', summary: '启动自动沟通（会真实发送招呼语 / 回复）', params: { platforms: 'string[]?', maxCount: 'number?' } },
   autochatStop: { action: 'autochatStop', risk: 'write', summary: '停止自动沟通' },

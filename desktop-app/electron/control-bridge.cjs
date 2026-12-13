@@ -42,7 +42,7 @@ const RUNTIME_POLL_MS = 300;
 const MAIN_ACTIONS = new Set(['focusWindow', 'reloadRenderer', 'openDevTools', 'screenshot', 'windowState', 'minimize', 'maximize']);
 
 /**
- * 主进程侧动作的能力描述（P1-6）。
+ * 主进程侧动作的能力描述。
  * 渲染层动作的 spec 在 `src/lib/controlSchema.ts`（唯一真源）；这里的 7 个动作由主进程实现，
  * 描述自然就近声明 —— 两处都进 GET /schema，外部 agent 拿到的是一份完整清单。
  */
@@ -139,7 +139,7 @@ function startControlBridge({ app, getWindow, log = () => {} }) {
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   };
 
-  // ===== P1-6：能力描述（schema）缓存与敏感动作开关 =====
+  // ===== 能力描述（schema）缓存与敏感动作开关 =====
   // schema 的唯一真源在渲染层（src/lib/controlSchema.ts），主进程不复制一份风险表 ——
   // 复制就会漂移。首次用到时取一次并缓存；渲染层不可用时**不阻塞**动作（fail-open）。
   let schemaCache = null;
@@ -324,7 +324,7 @@ function startControlBridge({ app, getWindow, log = () => {} }) {
         });
       }
 
-      // P1-6：能力描述 —— 外部 agent 先问「能做什么」，不必读文档猜
+      // 能力描述 —— 外部 agent 先问「能做什么」，不必读文档猜
       if (route === '/schema' && req.method === 'GET') {
         const schema = await getSchema();
         if (!schema) {
@@ -375,7 +375,7 @@ function startControlBridge({ app, getWindow, log = () => {} }) {
             hint: '调用 GET /schema 查看全部可用动作。',
           });
         }
-        // 敏感动作封禁（P1-6）：只在显式开启开关时生效，保证旧客户端行为不变
+        // 敏感动作封禁：只在显式开启开关时生效，保证旧客户端行为不变
         const schema = await getSchema();
         const spec = schema && Array.isArray(schema.actions)
           ? schema.actions.find((a) => a && a.action === action)

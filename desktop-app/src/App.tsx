@@ -4,7 +4,7 @@ import { useAppStore } from './store/useAppStore';
 import { cssVars } from './theme';
 import { useTheme } from './context/ThemeContext';
 import { bridgeStatus } from './lib/bridgeClient';
-import { checkAllPlatformsLogin } from './lib/bossLogin';
+import { checkBossLoginDetail } from './lib/bossLogin';
 import { clearAllData } from './lib/storage';
 import { ensureSkillsLoaded } from './lib/bossclaw/skills';
 import { checkForUpdatesDaily, openReleasesPage } from './lib/bossclaw/updateCheck';
@@ -19,6 +19,11 @@ import StatusBar from './components/StatusBar';
 import TitleBar from './components/TitleBar';
 import { ErrorBoundary, SkeletonCard } from './components/feedback';
 import { useAutoChatStore } from './store/useAutoChatStore';
+import { useDataStore } from './store/useDataStore';
+import { useRuntimeLogsStore } from './store/useRuntimeLogsStore';
+import { collectGhostRunPatches } from './lib/bossclaw/ghostTaskRuns';
+import { dueInterviewReminder, markInterviewReminded, interviewReminderText } from './lib/bossclaw/interviewSchedule';
+import { notifySystem } from './lib/notify';
 
 // 数据版本号：与主进程 main.cjs 的 DATA_VERSION 对齐，v3 重建后首次启动清空旧数据
 const DATA_VERSION = 'v3-rebuild-20260815';
@@ -61,9 +66,28 @@ const PRELOAD_PAGES: Array<() => Promise<unknown>> = [
   () => import('./pages/Settings'),
 ];
 
+// ===== 重启鬼卡片收口 =====
+// 判据与语义见 lib/bossclaw/ghostTaskRuns.ts（纯函数、唯一权威）：卡片 updatedAt 早于本
+// 渲染层会话起点 → 上一会话遗留（活跃卡时间戳恒新，不会误杀）。
+const SESSION_START = Date.now();
+let ghostRunsSettled = false;
+function settleGhostTaskRuns() {
+  if (ghostRunsSettled) return;
+  ghostRunsSettled = true;
+  const { taskRuns, updateTaskRun } = useDataStore.getState();
+  const patches = collectGhostRunPatches(taskRuns, SESSION_START);
+  for (const p of patches) updateTaskRun(p.id, p);
+  if (patches.length) {
+    useRuntimeLogsStore.getState().addLog(
+      'warn',
+      `检测到 ${patches.length} 张任务卡片停留在「运行中/排队中」（应用重启中断，引擎在页面内、随页面消亡），已标记为中断——在「任务进度」点「继续」可重新发起`,
+    );
+  }
+}
+
 export default function App() {
   const activeRoute = useAppStore((s) => s.activeRoute);
-  // P28：从 ThemeProvider 上下文复用 Root 算好的 effective，避免 App 再各自持有一份 matchMedia 监听
+  // 从 ThemeProvider 上下文复用 Root 算好的 effective，避免 App 再各自持有一份 matchMedia 监听
   const { effective } = useTheme();
 
   useEffect(() => {
@@ -72,6 +96,31 @@ export default function App() {
     Object.entries(vars).forEach(([k, v]) => root.style.setProperty(k, v));
     root.setAttribute('data-theme', effective);
   }, [effective]);
+
+  // 重启鬼卡片收口（一次性）：见 settleGhostTaskRuns 的判定注释
+  useEffect(() => { settleGhostTaskRuns(); }, []);
+
+  // 面试提醒：每分钟检查一次「前一天 20:00」与「提前 1 小时」两个时点，同一场各提醒一次
+  // （去重标记写在岗位记录的 interview.remindedDayAt / remindedHourAt，重启后不会重复弹）。
+  useEffect(() => {
+    const tick = () => {
+      const now = Date.now();
+      const { pending, updatePending } = useDataStore.getState();
+      for (const p of pending) {
+        const plan = p.interview;
+        const kind = dueInterviewReminder(plan, now);
+        if (!kind || !plan) continue;
+        const { title, body } = interviewReminderText(plan, kind, p.job?.title, p.job?.company);
+        // 提前 1 小时属「马上开始」，穿透免打扰；前一天的提醒走普通队列（静默期内累积）
+        notifySystem(title, body, undefined, { urgent: kind === 'hour' });
+        updatePending(p.id, { interview: markInterviewReminded(plan, kind, now) });
+        useRuntimeLogsStore.getState().addLog('info', `${title}${p.job?.company ? ` · ${p.job.company}` : ''}`);
+      }
+    };
+    tick();
+    const timer = setInterval(tick, 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
   // 托盘常驻 / 系统通知偏好同步到主进程（权威值在 AppConfig，主进程只做镜像）。
   // 主进程的关窗拦截与通知发送都读这份镜像，因此这里必须「一变更就推」：
@@ -85,7 +134,7 @@ export default function App() {
     });
   }, [closeToTray, systemNotify]);
 
-  // 通知点击回传的动作（P1-4「HR 回复提醒」）：主进程只负责唤回窗口并原样转发 clickAction，
+  // 通知点击回传的动作（「HR 回复提醒」）：主进程只负责唤回窗口并原样转发 clickAction，
   // 跳哪个页面、高亮哪条会话都由渲染层解释 —— 这里只认已知 kind，未知 kind 一律忽略（不做兜底跳转）。
   useEffect(() => {
     const off = window.electron?.onNotifyAction?.((action) => {
@@ -158,12 +207,20 @@ export default function App() {
   }, []);
   useInterval(checkBridge, 15000, { immediate: true });
 
-  // 启动即探测各平台登录态（cookie 判定），之后每 10 秒心跳一次；
+  // 启动即探测各平台登录态，之后每 10 秒心跳一次（主进程侧探针按 10 分钟 / 风控 6 小时节流）；
   // 未登录时工作台/首页的自动辅助、搜索采集将被拦截；platformLogins 供底部状态栏汇总展示。
+  // 三态（A3）：风控态单独写 bossRisk，避免把「环境异常」显示成「请重新登录」——
+  // 用户重扫一百次也不会好，真正要处理的是代理/VPN 或等待冷却。
   const checkBoss = useCallback(async () => {
-    const r = await checkAllPlatformsLogin();
-    useAppStore.getState().setBossLoggedIn(r.loggedIn);
-    useAppStore.getState().setPlatformLogins(r.platforms);
+    const d = await checkBossLoginDetail();
+    const app = useAppStore.getState();
+    app.setBossLoggedIn(d.loggedIn);
+    app.setBossRisk(
+      d.state === 'risk_control'
+        ? { code: d.riskCode ?? '37', message: d.riskMessage || '您的环境存在异常', at: d.at || Date.now() }
+        : null,
+    );
+    if (d.platforms) app.setPlatformLogins(d.platforms);
   }, []);
   useInterval(checkBoss, 10000, { immediate: true });
 
@@ -253,7 +310,7 @@ export default function App() {
     startScheduler();
   }, []);
 
-  // 一次性迁移（2026-09-09）：老用户 config.batchDelivery（早中晚分批）已退役，
+  // 一次性迁移：老用户 config.batchDelivery（早中晚分批）已退役，
   // 若曾开启，则按其时刻与配额生成 3 条「限量定时投递」任务；幂等：仅当不存在同名任务时生成。
   useEffect(() => {
     const legacy = consumeLegacyBatchDelivery();

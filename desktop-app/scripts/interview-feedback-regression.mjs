@@ -1,4 +1,4 @@
-// interview-feedback-regression.mjs —— 面试补强方向（P1-5 回流一）回归断言
+// interview-feedback-regression.mjs —— 面试补强方向（回流一）回归断言
 //
 // 为什么需要它：这块直接把面试结论翻译成「改简历」的建议，一旦翻译错了，
 // 用户会照着改简历 —— 补了假事实、或者去改一个根本不归简历管的问题（口条）。

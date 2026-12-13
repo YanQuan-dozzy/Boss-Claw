@@ -231,7 +231,7 @@ class CollectorBase:
                 except Exception as e:
                     log('⚠️', f'[{self.platform}] 注入 Cookie 失败：{e}')
 
-            parse_error = {'hit': False}  # H-8：本页接口解析是否异常（供断点推进判据）
+            parse_error = {'hit': False}  # 本页接口解析是否异常（供断点推进判据）
 
             def on_response(response):
                 try:
@@ -250,7 +250,7 @@ class CollectorBase:
                         captured.extend(items)
                 except Exception as e:
                     # 接口拦截是「尽力而为」通道，解析失败交给 DOM 兜底；
-                    # H-8：但必须**标记**（原来完全静默 pass），否则接口结构变更时会「0 采集却标记采完」。
+                    # 但必须**标记**（原来完全静默 pass），否则接口结构变更时会「0 采集却标记采完」。
                     parse_error['hit'] = True
                     log('⚠️', f'[{self.platform}] 接口解析异常（结构可能变更）：{str(e)[:60]}')
 
@@ -283,7 +283,7 @@ class CollectorBase:
                     log('ℹ️', f'[{self.platform}] Page {page_num}: 页面提示无符合条件岗位，提前结束「{query}」')
                     break
                 else:
-                    # H-8：接口与 DOM 两个通道皆空、又非「页面明确显示无岗位」→ 视为采集缺口。
+                    # 接口与 DOM 两个通道皆空、又非「页面明确显示无岗位」→ 视为采集缺口。
                     # 不推进词级断点（宁可下次重复采，也不整词静默漏采）；命中解析异常时给出更明确的日志。
                     if parse_error['hit']:
                         log('⚠️', f'[{self.platform}] Page {page_num}: 接口解析失败且 DOM 兜底为空，判定为采集缺口，不推进断点')
@@ -337,7 +337,7 @@ class CollectorBase:
         url = str(job.get('url') or '').strip()
         if not job_id and not url:
             return {'ok': False, 'code': 400, 'message': '缺少岗位 jobId/url', 'sent': False}
-        # 安全不变量（审查 C-3）：投递只能落到**明确的岗位详情页**。
+        # 安全不变量：投递只能落到**明确的岗位详情页**。
         # 历史缺陷：url 为空时回退到 `build_search_url('Python', ...)` 的**搜索结果列表页**，
         # 随后在列表页上定位并点击「投递」→ 可能对用户**未选择的任意岗位**发起不可逆投递。
         # 现在：无 url 直接拒绝（保留 job_id 仅用于提示），绝不回退列表页。
@@ -450,7 +450,7 @@ class CollectorBase:
             return {'ok': True, 'code': 0, 'sent': True, 'method': self.success_method()}
 
     def _fail(self, code: int, message: str, page=None) -> dict:
-        # P6-11：page 参数此前未使用——失败路径上把当前（可能已更新的）登录态 cookie 落盘，
+        # page 参数此前未使用——失败路径上把当前（可能已更新的）登录态 cookie 落盘，
         # 与成功路径 save_cookies 口径一致，避免失败后再扫码时登录态丢失
         if page is not None:
             try:

@@ -8,6 +8,7 @@
 // 追问采用「确定性优先」：本地五条规则命中就不调 AI（省一次调用）；全部不命中才让模型裁决六态证据。
 
 import { callModel, type ChatMessage } from './llm';
+import { resolveInterviewStage, stagePromptLine } from './interviewStages';
 import { allocateContextBudget, fitContextToTokens } from './contextBudget';
 import { buildSchoolDisclosureRule, resolveSchoolTier } from './schoolTier';
 import { aggregateDelivery } from './mockInterviewDelivery';
@@ -103,7 +104,7 @@ function normalizeKeyPointsFrom(v: unknown): MockKeyPointsFrom {
 
 /**
  * 归一化一条题目。缺题干直接丢弃（返回 null），其余字段给安全默认值——
- * 只有结构性问题（题目数量不足 / 维度全缺）才重试，字段级问题一律就地修复（评审 P2-2）。
+ * 只有结构性问题（题目数量不足 / 维度全缺）才重试，字段级问题一律就地修复。
  */
 function normalizeQuestion(raw: unknown, phase: 1 | 2): MockQuestion | null {
   const r = (raw || {}) as Record<string, unknown>;
@@ -168,7 +169,7 @@ function phase2Acceptable(qs: MockQuestion[], want: number): boolean {
   return qs.filter((q) => Boolean(q.resumeRef)).length >= Math.min(2, qs.length);
 }
 
-// ===== 题库候选池（P3）：召回在本地，选择在同一次出题调用里 =====
+// ===== 题库候选池：召回在本地，选择在同一次出题调用里 =====
 
 /**
  * 候选清单只给「id / 题干 / 方向 / 难度 / 标签」。
@@ -228,7 +229,7 @@ function fitParts(
   const budgets = allocateContextBudget(ctx.model, weights, { outputTokens });
   const out: Record<string, string> = {};
   for (const k of keys) {
-    // 注意：allocateContextBudget 只分配、不截断，必须再调 fitContextToTokens（评审 P2-3）
+    // 注意：allocateContextBudget 只分配、不截断，必须再调 fitContextToTokens
     out[k] = fitContextToTokens(parts[k].text, budgets[k] || 0);
   }
   return out;
@@ -646,6 +647,14 @@ export async function advance(
     `考察点：${question.focus.join('；') || '（未提供）'}`,
     question.rubric && question.rubric.length ? `评分要点：${question.rubric.join('；')}` : '',
     `已追问轮次：${probes.length}/${MOCK_MAX_FOLLOWUPS}`,
+    // 三段节奏：开场不压细节、中段（压力难度）才加压、最后一题与反问阶段收尾。
+    // 只影响措辞与「是否开新考点」，评分与意图判定仍由下面那张证据表决定。
+    stagePromptLine(resolveInterviewStage({
+      answered: session.attempts.length,
+      total: session.questions.length,
+      phase: session.phase,
+      difficulty: session.config.difficulty,
+    })),
     opts.allowInject ? '本轮允许临时追加 1 道题（inject 可给）。' : '本轮不允许插题（inject 必须为 null）。',
     '【简历原文】',
     parts.resume || '（无）',
@@ -962,7 +971,7 @@ export function aggregateReport(
 }
 
 /**
- * 有效题量不足时必须在报告里说清楚（评审 P1-1）：
+ * 有效题量不足时必须在报告里说清楚：
  * 跳过超过 1/3 时样本不足，分数只能「仅供参考」，不能当成一场完整面试的结论。
  */
 function annotateCoverage(report: MockReport, session: MockSession): MockReport {

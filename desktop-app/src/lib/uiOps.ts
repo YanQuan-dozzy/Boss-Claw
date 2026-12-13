@@ -112,7 +112,7 @@ export function queryInteractive(
 }
 
 /**
- * H-2：应用自身作用域下的「高危控件」黑名单。
+ * 应用自身作用域下的「高危控件」黑名单。
  * agent 经 uiClick / uiType / uiSubmit（scope='app'）可合成点击应用界面控件，
  * `uiClick(label='一键投递'/'开始批量沟通')` 会绕过动作白名单与 executionMode 护栏触发真实批量投递。
  * 这里对目标控件的可见文本 / aria-label / placeholder 做语义拦截：命中即拒绝。

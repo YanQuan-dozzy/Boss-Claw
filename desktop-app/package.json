@@ -39,6 +39,19 @@
     "test:company-biz": "node scripts/company-biz-regression.mjs",
     "test:company-dd": "node scripts/company-due-diligence-regression.mjs",
     "test:liveness": "node scripts/liveness-regression.mjs",
+    "test:accident-fixes": "node scripts/accident-fixes-regression.mjs",
+    "test:hygiene": "node scripts/hygiene-fixes-regression.mjs",
+    "test:runtime-fixes": "node scripts/runtime-fixes-regression.mjs",
+    "test:skip-summary": "node scripts/skip-summary-regression.mjs",
+    "test:interview-schedule": "node scripts/interview-schedule-regression.mjs",
+    "test:scheduler-main": "node scripts/scheduler-main-regression.mjs",
+    "test:chat-identity": "python -m unittest discover -s camoufox/tests -p \"test_identity_relax.py\"",
+    "test:workbench-filter": "node scripts/workbench-filter-regression.mjs",
+    "test:diagnostics": "node scripts/diagnostics-regression.mjs",
+    "test:diag-pack": "node scripts/diag-pack-regression.mjs",
+    "test:notify-quiet": "node scripts/notify-quiet-regression.mjs",
+    "test:undo-delete": "node scripts/undo-delete-regression.mjs",
+    "test:interview-stages": "node scripts/interview-stages-regression.mjs",
     "test:attribution": "node scripts/outcome-attribution-regression.mjs",
     "test:calibration": "node scripts/calibration-regression.mjs",
     "test:resume-checkup": "node scripts/resume-checkup-regression.mjs",
@@ -78,7 +91,7 @@
     "icon": "resources/icon.ico",
     "afterPack": "build/after-pack-win-icon.js",
     "publish": null,
-    "asar": true,
+    "asar": false,
     "directories": {
       "output": "release",
       "buildResources": "resources"
@@ -94,8 +107,7 @@
       "package.json",
       "!**/*.pyc",
       "!**/__pycache__",
-      "!**/.venv/**",
-      "!camoufox/tests/**"
+      "!**/.venv/**"
     ],
     "extraResources": [
       {
@@ -173,9 +185,9 @@
     "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "^5.2.0",
     "globals": "^15.15.0",
+    "javascript-obfuscator": "^5.9.0",
     "typescript": "^5.6.3",
     "typescript-eslint": "^8.72.1",
     "vite": "^5.4.9"
-  },
-  "homepage": "https://github.com/YanQuan-dozzy/Boss-Claw"
+  }
 }

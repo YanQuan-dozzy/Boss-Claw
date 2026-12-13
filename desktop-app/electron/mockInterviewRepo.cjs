@@ -10,7 +10,7 @@
 //   <userData>/mock-interview/index.json          会话轻量索引（派生缓存，可重建）
 //   <userData>/mock-interview/sessions/<id>.json  单场全量
 //
-// 写盘策略（评审 P2-1）：
+// 写盘策略：
 //   · 按 sessionId 串行 + 200ms 合并窗口，避免连点「下一题」与自动保存互相覆盖；
 //   · 关键字段（status / finishedAt / report）变更时立即写；
 //   · 落盘接口带 seq，拒绝比已落盘更小的写入；
@@ -170,7 +170,7 @@ function upsertIndex(entry) {
 }
 
 function removeFromIndex(id) {
-  // 审查 2026-10-21 A-1：缓存未初始化时不能直接 return —— remove() 在这种情况下会删掉会话文件
+  // 缓存未初始化时不能直接 return —— remove() 在这种情况下会删掉会话文件
   // 却把条目留在 index.json 里，重启后列表出现「点进去提示会话不存在」的幽灵条目。
   // 这里退化为「读盘一次」，没有索引文件（从未写过 / 刚被清空）则确实无需维护。
   if (!indexCache) {
@@ -276,7 +276,7 @@ const DISPOSED_RESULT = { ok: false, canceled: true, error: '写队列已取消'
 /**
  * 销毁单个写槽：清定时器 + 结算未完成的等待者。
  *
- * 为什么必须有（审查 2026-10-21 A-1）：
+ * 为什么必须有：
  *   · 只清 Map **不会取消已排队的 setTimeout** —— 200ms 后定时器照常触发 flushSlot，
  *     把「刚被删除 / 刚被清空」的那场会话重新写回磁盘并重建索引（数据复活）；
  *   · 只清 Map 会让 slot.waiters 里的 resolve 再无人调用 —— 渲染层
@@ -348,7 +348,7 @@ async function write(session, opts) {
 }
 
 async function remove(id) {
-  // 先取消该会话排队中的写入：否则「删除」后 200ms 的落盘会把它写回来（A-1）
+  // 先取消该会话排队中的写入：否则「删除」后 200ms 的落盘会把它写回来
   disposeSlot(assertId(id, 'sessionId'));
   const file = sessionFile(id);
   if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -360,7 +360,7 @@ async function clear() {
   // 先停写队列再删目录：否则排队中的 200ms 落盘会在删除后把会话写回来（A-1）
   disposeSlots();
   if (indexTimer) { clearTimeout(indexTimer); indexTimer = null; }
-  // 面试记录 + 语音模型/音色/缓存一并删除（P2 起 speech 目录才存在；这里统一清理）。
+  // 面试记录 + 语音模型/音色/缓存一并删除（起 speech 目录才存在；这里统一清理）。
   // 语音目录的唯一权威是 speechInstall.rootDir()：开发期它可能指向项目内 tmp/speech，或被
   // BOSSCLAW_SPEECH_DIR 覆盖。那种目录是开发机手动准备的模型（本次实测 834MB，要重新下载），
   // 「清空数据」不该连带删掉 —— 只有落在 userData 下时才纳入清理，打包版行为不变。
@@ -393,7 +393,7 @@ function usage() {
 
 /** 删除全部面试记录（保留题库与语音，P3 起题库有独立入口） */
 async function clearSessions() {
-  // 同 clear()：先停写队列，避免「清空后最后一场被写回」（A-1）
+  // 同 clear()：先停写队列，避免「清空后最后一场被写回」
   disposeSlots();
   if (indexTimer) { clearTimeout(indexTimer); indexTimer = null; }
   try { fs.rmSync(sessionsDir(), { recursive: true, force: true }); } catch { /* ignore */ }

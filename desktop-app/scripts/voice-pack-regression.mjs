@@ -80,7 +80,7 @@ check('VITS 布局判定可用且读出说话人数', () => {
   eq(p.numSpeakers, 4, 'num_speakers');
 });
 
-// 实测（2026-10-19）：原生 Piper 包直接加载会报
+// 实测：原生 Piper 包直接加载会报
 // "'sample_rate' does not exist in the metadata" —— 光补 tokens.txt 并不能救活它，
 // 所以这里必须与「缺 tokens 的普通包」分开成档，并给出「去拿转换版」的指引。
 const piperRaw = makePack('piper-raw', ['zh_CN-huayan.onnx', 'zh_CN-huayan.onnx.json']);
@@ -115,7 +115,7 @@ check('vits 缺音素数据时回落到调用方给的内置包', () => {
 });
 
 // MeloTTS 走 vits 引擎，但布局独立：没有 `.onnx.json`，且 `dict/` 是分词表不是音素数据。
-// 2026-10-31 实测：把 dict/ 当 dataDir 传下去，sherpa 报 `dict/phontab does not exist` 直接加载失败。
+// 实测：把 dict/ 当 dataDir 传下去，sherpa 报 `dict/phontab does not exist` 直接加载失败。
 const melo = makePack('melo', ['model.onnx', 'tokens.txt', 'lexicon.txt', 'dict/']);
 
 check('MeloTTS 布局判定可用（不要求 .onnx.json）', () => {

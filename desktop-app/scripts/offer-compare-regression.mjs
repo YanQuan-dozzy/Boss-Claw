@@ -1,4 +1,4 @@
-// offer-compare-regression.mjs —— Offer 对比与决策矩阵（P2-1）回归断言
+// offer-compare-regression.mjs —— Offer 对比与决策矩阵回归断言
 //
 // 为什么需要它：这是一个「用户会拿它做决定」的工具，两类错误代价不对等：
 //   · 算错年总包 / 通勤成本 → 用户按错的数字谈薪或搬家；

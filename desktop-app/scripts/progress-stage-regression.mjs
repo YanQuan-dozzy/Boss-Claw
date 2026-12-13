@@ -1,4 +1,4 @@
-// progress-stage-regression.mjs —— 求职流程进展（P1-6）回归断言
+// progress-stage-regression.mjs —— 求职流程进展回归断言
 //
 // 为什么需要它：progressStage 是**与投递状态正交**的流程字段，只在统计与岗位卡展示，
 // 不参与投递判定。它的风险都藏在「静默」里：
@@ -144,7 +144,7 @@ try {
   const chatSrc = read('src/store/useAutoChatStore.ts');
   const callCount = (chatSrc.match(/markProgress\(/g) || []).length;
   ok('跟聊：定义 1 处 + 至少 4 个写入点', callCount >= 5, 'count=' + callCount);
-  // P0-2 起 markProgress 允许带第三个参数（HR 原话，写进 outcome 时间线），
+  // markProgress 允许带第三个参数（HR 原话，写进 outcome 时间线），
   // 断言用正则匹配「前两个参数」，不要写死完整调用串。
   ok('跟聊批量链路：HR 拒绝写入终态', /markProgress\(item\.id,\s*'rejected_by_hr'/.test(chatSrc));
   ok('跟聊批量链路：面试邀约写入已约面', /markProgress\(item\.id,\s*'interview_scheduled'/.test(chatSrc));

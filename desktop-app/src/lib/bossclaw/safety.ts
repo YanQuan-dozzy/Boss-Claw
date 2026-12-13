@@ -189,7 +189,7 @@ function isSameDay(ts: number | null | undefined, now = Date.now()): boolean {
  *
  * ⚠️ **不要用它做账号级额度判定**：账号级上限 `effectiveDailyCap` 只累加**已启用**平台的额度，
  * 而本函数把已关闭平台的今日投递也算进来 —— 两侧口径不对称，会导致「一个已关闭平台的昨日
- * 战绩压死今天所有平台」（见 `enabledSentCount` 的实测注释，审查 #23 后续 · 批次 13/14）。
+ * 战绩压死今天所有平台」（见 `enabledSentCount` 的实测注释，后续 · 批次 13/14）。
  * 账号级判定请用 `enabledSentCount(config, pending)`；本函数仅供「全平台累计」类**展示/趋势**
  * 语义（如统计页趋势图按真实历史计，不区分启用与否）。
  */
@@ -205,7 +205,7 @@ export function dailySentCountFor(pending: PendingItem[], platform: JobPlatform,
 }
 
 /**
- * 今日**已启用平台**的成功投递总数 —— 账号级上限的对称口径（审查 #23 后续 · 批次 13）。
+ * 今日**已启用平台**的成功投递总数 —— 账号级上限的对称口径。
  *
  * 为什么不能直接用 `dailySentCount`：账号级上限 `effectiveDailyCap` 只累加**已启用**平台的额度，
  * 若「已用」统计了全部平台（含已关闭的），则用户关闭某平台后其历史投递会**白占额度** ——
@@ -270,14 +270,14 @@ export function isLockedOut(config: AppConfig, now = Date.now()): boolean {
   return cooldownRemaining(config, now) > 0;
 }
 
-// ===== 投递前置守卫（唯一权威，审查 #23）=====
+// ===== 投递前置守卫（唯一权威）=====
 export type DeliveryGuardKind = 'cooldown' | 'window' | 'daily-cap' | 'platform-cap';
 export type DeliveryGuardResult = { ok: true } | { ok: false; kind: DeliveryGuardKind; msg: string };
 
 /**
  * 投递前置守卫：冷却 / 活跃时段 / 账号每日上限 / 平台每日上限 —— **四条投递路径共用的唯一实现**。
  *
- * 为什么必须收敛到一处（审查 #23）：单条「沟通」（`useAutoChatStore.chatOne`）原先只做重入保护，
+ * 为什么必须收敛到一处：单条「沟通」（`useAutoChatStore.chatOne`）原先只做重入保护，
  * 冷却期、活跃时段外、已达当日上限时点单卡「沟通」仍会真实发送 —— 冷却/上限这类账号级保护
  * 对单岗位路径形同虚设。批量循环里的检查若在调用方各写一份，必然再次分叉，故下沉到本模块。
  *
@@ -311,7 +311,7 @@ export function checkDeliveryGuards(
       msg: `${gate.reason}。预计 ${resumeAt} 自动恢复（可在「设置 → 自动沟通 → 防封号节奏限制」中调整或关闭）。`,
     };
   }
-  // ⚠️ **顺序即语义，不可对调**（审查 #23 后续 · 批次 12）：
+  // ⚠️ **顺序即语义，不可对调**：
   // 平台级上限必须**先于**账号级判 —— 因为账号级是各启用平台的**合计**（`effectiveDailyCap`）。
   // 二者互含关系：
   //   · 单平台场景：账号级 == 平台级（合计即该平台），谁先判都等价；
@@ -328,7 +328,7 @@ export function checkDeliveryGuards(
       msg: `平台 ${platform} 今日投递已达上限 ${platformCap} 条（可在「设置 → 招聘平台」调整每日目标）。`,
     };
   }
-  // ⚠️ 账号级必须用 **enabledSentCount** 而非 `dailySentCount`（审查 #23 后续 · 批次 13）：
+  // ⚠️ 账号级必须用 **enabledSentCount** 而非 `dailySentCount`：
   // 账号级上限 `effectiveDailyCap` 只累加**已启用**平台的额度，因此「已用」也必须只统计
   // 已启用平台的投递 —— 两侧口径必须对称。若用 `dailySentCount`（统计**全部**平台的今日
   // 已投递），则用户**关闭某平台**后，该平台的历史投递仍被计入、却不贡献任何额度：
@@ -345,7 +345,7 @@ export function checkDeliveryGuards(
 /**
  * 基础风控冷却时长（毫秒）—— 唯一权威。
  *
- * 背景（2026-10-03 修复）：设置页「风控冷却」的输入框绑的是 `config.autoCooldownMinutes`，
+ * 背景：设置页「风控冷却」的输入框绑的是 `config.autoCooldownMinutes`，
  * 但**全仓从未读取过该字段**，冷却恒为 `SAFETY_LIMITS.DEFAULT_COOLDOWN_MS`（30 分钟）——
  * 也就是说这个设置改了没有任何效果。本函数把它接上真线。
  *

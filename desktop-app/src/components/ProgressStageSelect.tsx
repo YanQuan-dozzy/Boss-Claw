@@ -1,8 +1,8 @@
-// 求职进展手动标记（P1-6 / P0-2）
+// 求职进展手动标记
 // 与投递状态正交：只写 progressStage / progressUpdatedAt（+ outcome 时间线），不改 status、不影响投递成功率。
 // 「已约面 / HR 已拒绝」由 AI 跟聊自动写入，这里用于人工修正与「已回复 / 已面试 / 已获 Offer」。
 //
-// P0-2 起改写走 `manualOutcomePatch`：除了快照，还会往 `outcome` 追加一条 `manual` 事件 ——
+// 改写走 `manualOutcomePatch`：除了快照，还会往 `outcome` 追加一条 `manual` 事件 ——
 // 这样「什么时候标的这一步」有据可查，归因分析不必再从快照里猜。
 import { Select } from 'antd';
 import { PROGRESS_STAGE_META, normalizeProgressStage } from '@/lib/bossclaw/progressStage';

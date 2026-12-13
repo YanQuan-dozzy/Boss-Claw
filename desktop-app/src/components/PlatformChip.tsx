@@ -22,7 +22,7 @@ function chipText(label: string, compact?: boolean): string {
   return label.slice(0, 2);
 }
 
-// P5-11：入参为原始字符串/布尔，memo 零成本——岗位列表每卡渲染 2 次（Workbench / AutoChat），
+// 入参为原始字符串/布尔，memo 零成本——岗位列表每卡渲染 2 次（Workbench / AutoChat），
 // 采集/投递期状态高频变化时避免整卡重复计算 chip
 const PlatformChip = memo(function PlatformChip({ platform, compact, className }: PlatformChipProps) {
   const pf = (platform && PLATFORM_META[platform as JobPlatform] ? platform : 'boss') as JobPlatform;

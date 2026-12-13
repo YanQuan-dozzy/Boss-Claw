@@ -39,12 +39,12 @@ import { useDataStore } from '@/store/useDataStore';
 import { useRuntimeLogsStore } from '@/store/useRuntimeLogsStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { profileHasCore } from '@/lib/bossclaw/profile';
-import { selectedDirectionItems } from '@/lib/bossclaw/directions';
 import { rerankPending, promoteApprovedToQueue } from '@/lib/bossclaw/priority';
 import { createTasks } from '@/lib/bossclaw/tasks';
 import { MetricCard } from '@/components/MetricCard';
 import { electronApi } from '@/lib/electronApi';
 import { effectiveDailyCap, enabledSentCount } from '@/lib/bossclaw/safety';
+import { deliverySuccessRate } from '@/lib/bossclaw/statsAggregate';
 import { PLATFORM_IDS, platformLabel, type JobPlatform } from '@/lib/bossclaw/platforms';
 import type { PendingItem } from '@/lib/bossclaw/types';
 import MarkdownView from '@/components/MarkdownView';
@@ -129,7 +129,7 @@ function evalDeliveryStep(pending: PendingItem[], engineRunning: boolean) {
 
 export default function Home() {
   const profile = useDataStore((s) => s.profile);
-  const resumeText = useDataStore((s) => s.resumeText); // P24：订阅 resumeText，避免外部改动后进度/步骤过期
+  const resumeText = useDataStore((s) => s.resumeText); // 订阅 resumeText，避免外部改动后进度/步骤过期
   const directionPlan = useDataStore((s) => s.directionPlan);
   const pending = useDataStore((s) => s.pending);
   const stats = useDataStore((s) => s.stats);
@@ -142,6 +142,7 @@ export default function Home() {
   const autoAssist = useAppStore((s) => s.autoAssist);
   const setAutoAssist = useAppStore((s) => s.setAutoAssist);
   const bossLoggedIn = useAppStore((s) => s.bossLoggedIn);
+  const bossRisk = useAppStore((s) => s.bossRisk);
   const bridgeStatus = useAppStore((s) => s.bridgeStatus);
   const isLLMConfigured = useSettingsStore((s) => s.isLLMConfigured);
   const config = useSettingsStore((s) => s.config);
@@ -157,6 +158,10 @@ export default function Home() {
   // 注意：store 的 stats.sent 是**累计**已投递总数（无日期过滤），直接拿来当「今日」会把
   // 昨天乃至更早投递的岗位也算进来（表现为「昨天投的显示成今日投递」）。
   const sentToday = enabledSentCount(config, pending);
+  // 投递成功率 = 成功 / (成功 + 失败)，累计口径，恒 ≤100%（口径见 statsAggregate.deliverySuccessRate）。
+  // 旧实现写作「今日投递 ÷ 队列总数」：分子是一天内的事件、分母是整条队列，量纲不一致，
+  // 任意数据下都能算出 >100%，与用户理解的「成功率」也不是一回事。
+  const deliverSuccessRatePct = deliverySuccessRate(stats.sent, stats.failed);
   const [progress, setProgress] = useState(0);
   // 使用前必读文档抽屉
   const [docOpen, setDocOpen] = useState(false);
@@ -225,11 +230,16 @@ export default function Home() {
     if (delivery.delivered) p += 20;
     setProgress(p);
   }, [profile, resumeText, directionPlan, pending, llmReady, delivery.delivered]);
-  const selectedCount = selectedDirectionItems(directionPlan).length;
 
   const statusCells = [
     { icon: <ThunderboltOutlined />, label: '投递引擎', value: autoAssist ? '运行中' : '已停止', on: autoAssist },
-    { icon: <GlobalOutlined />, label: 'BOSS 登录', value: bossLoggedIn === true ? '已登录' : bossLoggedIn === false ? '未登录' : '检测中', on: bossLoggedIn === true },
+    {
+      icon: <GlobalOutlined />,
+      label: 'BOSS 登录',
+      // 风控与「未登录」是两件事：前者要处理环境（代理/VPN/冷却），后者要重扫码。
+      value: bossRisk ? `风控 ${bossRisk.code}` : bossLoggedIn === true ? '已登录' : bossLoggedIn === false ? '未登录' : '检测中',
+      on: bossLoggedIn === true && !bossRisk,
+    },
     { icon: <ApiOutlined />, label: '本地桥接', value: bridgeStatus === 'connected' ? '已连接' : '未连接', on: bridgeStatus === 'connected' },
     { icon: <RocketOutlined />, label: 'LLM', value: llmReady ? '已配置' : '未配置', on: llmReady },
     { icon: <AimOutlined />, label: '投递方向', value: directionPlan?.confirmed ? '已确认' : '未确认', on: Boolean(directionPlan?.confirmed) },
@@ -410,10 +420,10 @@ export default function Home() {
           icon={<CheckCircleFilled />}
         />
         <MetricCard
-          title="成功率"
-          value={pending.length > 0 ? Math.round((sentToday / pending.length) * 100) : 0}
+          title="投递成功率"
+          value={deliverSuccessRatePct}
           type="success-rate"
-          subText={`已处理 ${pending.length} 个岗位 (${selectedCount} 方向)`}
+          subText={`累计成功 ${stats.sent} / 失败 ${stats.failed}（跳过与外部网申不计）`}
           icon={<BarChartOutlined />}
         />
         <MetricCard

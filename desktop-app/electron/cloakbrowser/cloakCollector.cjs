@@ -974,7 +974,7 @@
     notify('collect-progress', { phase: 'start', index: 0, total: 0, maxJobs, status: '准备中' });
 
     // 一次性 DOM 诊断：把每个选择器命中数和前若干节点 className 发给 React（只发一次）
-    // P4-04：诊断口径统一读适配表（与非 BOSS 分支同源），不在此处硬编码选择器
+    // 诊断口径统一读适配表（与非 BOSS 分支同源），不在此处硬编码选择器
     try {
       const diagSelectors = PLATFORM_LIST_SELECTORS[PLATFORM] || PLATFORM_LIST_SELECTORS.boss;
       const diagLines = diagSelectors.map((s) => `${s}=${all(s).length}`);
@@ -1194,7 +1194,7 @@
   //   因此本通道采集**卡片 DOM 字段**（标题 / 公司 / 薪资 / 地点 / 标签 / 链接）——但不再用
   //   「整卡文本」冒充 JD。
   //
-  // 详情 JD 的来源（2026-09 更正，原注释称「由 Camoufox 补齐」不准确：camoufox/platforms/
+  // 详情 JD 的来源（更正，原注释称「由 Camoufox 补齐」不准确：camoufox/platforms/
   // {liepin,zhaopin,job51}.py 只做列表级，无详情段）：
   //   · 智联 zhaopin → **本文件 `enrichJobDetail()`**：按卡片链接里的 number 调平台自己的
   //     职位详情接口（`platform-adapters.cjs` 的 zhaopinJobDetailUrl）。
@@ -1379,7 +1379,7 @@
         ? '详情页未解析出 JD 正文（页面结构变更或登录墙）'
         : '详情接口载荷结构不符（无 detailedPosition）';
       // 熔断判据必须是**连续**失败（streak），不能用累计 failed —— 否则零星几条
-      // 「平台本就没写 JD / 载荷缺字段」就足以把整批补 JD 提前熔断（见审查 #80）。
+      // 「平台本就没写 JD / 载荷缺字段」就足以把整批补 JD 提前熔断。
       if (jdFillState.streak >= JD_FILL_FAIL_STREAK_LIMIT && !jdFillState.stopped) {
         jdFillState.stopped = `连续 ${jdFillState.streak} 次载荷不可解析`;
         notifyJdFillStop(jdFillState.stopped, job);

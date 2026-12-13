@@ -52,7 +52,7 @@ const PLATFORM_LINK_SELECTOR = Object.freeze({
  *   'page'   = 独立详情页（点卡片会导航/开新页）→ **禁止点击**，只采列表字段 + 接口补齐详情
  * BOSS 是唯一 inline 形态（点卡在同页展开）；猎聘 / 前程无忧 / 智联都存在「点卡离开列表页或整页跳转」
  * 的行为，故一律不点击，只采列表字段。
- * ⚠️ 2026-09 更正（原注释不准确）：`camoufox/platforms/{liepin,zhaopin,job51}.py` **只实现列表级采集**
+ * ⚠️ 更正（原注释不准确）：`camoufox/platforms/{liepin,zhaopin,job51}.py` **只实现列表级采集**
  * （搜索骨架 `base.py` 无详情段）——非 BOSS 的 JD 不来自 Camoufox。现由本通道按平台接口补齐：
  *   智联 → `zhaopinJobDetailUrl()` 的同源职位详情接口（见下方 ZHAOPIN_* 段）。
  */
@@ -78,7 +78,7 @@ const PLATFORM_CARD_SELECTORS = Object.freeze({
   ],
   // 猎聘：只用稳定属性 + 语义类名（哈希类名不可依赖）
   //
-  // ⚠️ 2026-10-01 真机取证修正（用户提供的 /zhaopin/ 搜索页源码）：站点用的是**驼峰**语义类名，
+  // ⚠️ 真机取证修正（用户提供的 /zhaopin/ 搜索页源码）：站点用的是**驼峰**语义类名，
   //   旧写法 `job-card-pc-container`（连字符）是**猜的**，与实际 DOM 不匹配 ——
   //   `[class*=...]` 是区分大小写的子串匹配，`"jobCardPcContainer".includes("job-card-pc-container")`
   //   恒为 false ⇒ 首选选择器 0 命中。
@@ -136,7 +136,7 @@ const PLATFORM_SCROLLER_SELECTORS = Object.freeze({
   // BOSS：与改造前 `findListScroller()` 的候选串逐字一致（不得删项，否则可能滚错容器）
   boss: ['.job-list-box', '.search-job-result', '.job-list', '[class*="job-list"]', '[class*="search-job"]'],
   liepin: ['[class*="job-list"]', '[class*="joblist"]', '[class*="search-result"]', 'main'],
-  // 智联：新版拆分布局（2026-09 全站 jobs-split-page）的列表列由内部滚动容器承载
+  // 智联：新版拆分布局（全站 jobs-split-page）的列表列由内部滚动容器承载
   // （.jobs-list-sort-scroll 是实际可滚容器，含置顶排序条 + .job-list-panel 卡片区），
   // 页面 body 不可滚 —— 若只认旧版 .joblist，findListScroller 会误回 window 导致下拉失效。
   zhaopin: ['[class*="job-sort-scroll"]', '[class*="job-list-panel"]', '[class*="job-split-layout"]', '[class*="joblist"]', '[class*="job-list"]', '[class*="search-result"]', 'main'],
@@ -163,7 +163,7 @@ const PLATFORM_FIELD_SELECTORS = Object.freeze({
     recruiterTitle: ['.boss-title', '.job-card-footer .boss-title', '[class*="boss-title"]', '.boss-info-attr'],
   },
   liepin: {
-    // 2026-10-01 真机取证：站点类名是驼峰（jobTitleBox / companyName / …），
+    // 真机取证：站点类名是驼峰（jobTitleBox / companyName / …），
     // 旧写法的连字符（job-title / company-name）在真实搜索页 0 命中 —— 双写并存覆盖新旧模板。
     // 同页还有 `.ellipsis-1`（标题与地点共用）+ `title="…"` 属性，作为稳定的语义兜底。
     title: [
@@ -181,7 +181,7 @@ const PLATFORM_FIELD_SELECTORS = Object.freeze({
       '[class*="company"]',
     ],
     salary: [
-      // ⚠️ 2026-10-01 真机取证：猎聘薪资节点的类名是 **CSS Modules 哈希**（如 `_40108qjbMk`，
+      // ⚠️ 真机取证：猎聘薪资节点的类名是 **CSS Modules 哈希**（如 `_40108qjbMk`，
       //    每次发布都变），且它是 `jobTitleBox` 的**兄弟 span**，没有任何稳定语义类名 ——
       //    下面三个候选在真实搜索页上 **0 命中**，薪资完全依赖 webview.cjs 的
       //    `platformSalaryFromCard()`（按 jobTitleBox 父节点的兄弟结构提取）兜底。
@@ -206,7 +206,7 @@ const PLATFORM_FIELD_SELECTORS = Object.freeze({
   },
   zhaopin: {
     /**
-     * 2026-09 新版卡片（`div.job-card`）标题在
+     * 新版卡片（`div.job-card`）标题在
      * `.job-card__title-main > .job-card__title-clamp > span > span.vue-clamp__text`，
      * 且**没有** jobdetail 锚点（标题是 span 不是 a）——旧选择器在它上面全部落空，
      * title 于是退化到「整卡文本」（含薪资/标签/公司/地点），实测日志出现
@@ -258,7 +258,7 @@ const PLATFORM_LIST_URL_RE = Object.freeze({
   boss: /\/web\/geek\/(jobs|job|recommend)/i,
   liepin: /\/zhaopin\//i,
   // 智联：旧路径式 /sou/（应用自身搜索 URL）与新版 /jobs/?pageMode=search|recommend
-  // （2026-09 起官网跳转/用户手输的规范形态，如 https://www.zhaopin.com/jobs/?pageMode=recommend）
+  // 官网跳转/用户手输的规范形态，如 https://www.zhaopin.com/jobs/?pageMode=recommend 
   zhaopin: /\/(sou|jobs)\//i,
   job51: /\/pc\/search/i,
 });
@@ -279,7 +279,7 @@ const DETAIL_URL_ANY_RE = /job_detail|jobdetail|\/job\/\d+/i;
  *
  * 为什么必须集中一处：这条正则曾在 webview.cjs 里**散落三份**（`platformExtractJob` /
  * `cardJobTokens` / `extractJobFromCardOnly`），新增链接形态时只改一处、其余静默失效。
- * 2026-10-01 猎聘修复即为实例：卡片选择器补了 SEO 模板 `/a/80379415.shtml`，
+ * 猎聘修复即为实例：卡片选择器补了 SEO 模板 `/a/80379415.shtml`，
  * 而三份正则都不认 `/a/` → 采到的岗位 jobId 恒为空。集中后新增形态只需改这里。
  *
  * 覆盖形态（按优先级）：
@@ -329,7 +329,7 @@ const LOGIN_WALL_TEXT_RE = /登录后查看|请先登录|扫码登录|立即登�
 // ============================================================================
 // 智联「列表卡无 JD」补齐 —— 同源职位详情接口（列表页点卡渲染右侧详情面板用的同一接口）
 // ============================================================================
-// 为什么要它（2026-09 实测）：智联改写后搜索页卡片**不再内联 JD**——旧版 /sou/ 卡的 DOM
+// 为什么要它（实测）：智联改写后搜索页卡片**不再内联 JD**——旧版 /sou/ 卡的 DOM
 // 只有「标题 / 薪资 / 技能标签 / 公司 / 地点」，新版 /jobs/ 卡的 DOM 还额外没有 jobdetail 锚点。
 // 内置浏览器「列表级采集」于是只能把整卡文本当描述（实测入库岗位「没有 JD」，description =
 // 「数仓后端开发（实习生） 130-150元/天 本科 数据开发 立邦投资有限公司 上海 浦东 花木」），
@@ -339,7 +339,7 @@ const LOGIN_WALL_TEXT_RE = /登录后查看|请先登录|扫码登录|立即登�
 //   `k.get(apiDomain + '/c/i/jobs/position-detail-new', { params: { at, rt, number } })`
 //   —— `apiDomain = https://fe-api.zhaopin.com`；`number` 即卡片链接
 //   `https://www.zhaopin.com/jobdetail/CC000100540J41023445004.htm` 的那一段。
-// 2026-09 实测：**不带 at/rt 亦返回完整数据**（10KB JSON，含 jobDesc 完整 JD、skillLabel、
+// 实测：**不带 at/rt 亦返回完整数据**（10KB JSON，含 jobDesc 完整 JD、skillLabel、
 // welfareLabel、staff 的 HR 姓名/职位），响应带 `access-control-allow-origin: https://www.zhaopin.com`
 // → preload 隔离世界从页面 origin 直接 fetch 可用（与页面自身调用同源同权限）。
 // **只读岗位公开信息**：只 GET 详情、不投递、不改岗位状态、不带任何写操作。
@@ -446,7 +446,7 @@ function parseZhaopinJobDetail(payload) {
 // ============================================================================
 // 猎聘「列表卡无 JD」补齐 —— 同源**详情页 HTML**（服务端渲染，JD 直接写在 HTML 里）
 // ============================================================================
-// 为什么要它（2026-10-01 真机取证，用户提供的详情页源码 `liepin/JD.txt`）：
+// 为什么要它（真机取证，用户提供的详情页源码 `liepin/JD.txt`）：
 //   猎聘搜索页卡片 DOM **只有标题/城市/薪资/标签/公司/HR**，**没有 JD 正文**
 //   （真机样本：`<a data-nick="job-detail-job-info">` 内只有 jobTitleBox / jobSalary / labels），
 //   列表级采集只能把整卡文本当描述入库 → 岗位匹配与定制简历拿到的「岗位」是
@@ -579,7 +579,7 @@ function parseLiepinJobDetailHtml(html) {
  *   `tag`、`.class`、`tag[attr="v"]`、`[attr="v"]`、`tag.class`，
  *   `A B`（空格=后代组合器）。
  *
- * ⚠️ 组合器必须**逐段收敛**（2026-10-01 踩过）：只取最后一段定位会把
+ * ⚠️ 组合器必须**逐段收敛**（踩过）：只取最后一段定位会把
  *   `.recruiter-container .title-box span` 退化成「整页第一个 span」——
  *   实测 `recruiterName` 取到岗位标题、`recruiterTitle` 取到「全国」。
  *   正确做法：从左到右依次定位，每段在**上一段命中的 innerHTML 范围内**再找，

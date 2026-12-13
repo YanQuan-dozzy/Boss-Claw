@@ -40,7 +40,7 @@ const ERR = {
  */
 export function createServer({ tools, instructions }) {
   const byName = new Map(tools.map((t) => [t.name, t]));
-  // ===== stdout 背压（审查 #37 · 批次 12）=====
+  // ===== stdout 背压（· 批次 12）=====
   // `process.stdout` 对 MCP 客户端是**管道**（非 TTY），管道写满时 `write()` 返回 false 并缓冲后续数据。
   // 单条 `tools/call` 的响应可能很大（岗位池 / 简历文本 / 代答全文），客户端读取慢时：
   //   · 忽略返回值继续 write → 数据在**进程内无限缓冲**，内存持续上涨；
@@ -198,7 +198,7 @@ export function createServer({ tools, instructions }) {
         return;
       }
       inFlight += 1;
-      // 审查 #13：`dispatch` 内 `reply()` → `process.stdout.write` 在客户端断开（EPIPE）时会抛错，
+      // `dispatch` 内 `reply()` → `process.stdout.write` 在客户端断开（EPIPE）时会抛错，
       // 使这个 Promise 进入 rejected 状态；原实现只有 `.finally`、没有 `.catch` → 产生
       // **unhandledRejection**（Node 15+ 默认直接终止进程，MCP 服务被一个断开的客户端打崩）。
       // 这里显式吞掉并记一行 stderr 日志，保证「单个请求失败」不会升级为「服务退出」。

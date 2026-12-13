@@ -26,7 +26,7 @@ export const Tooltip: React.FC<CustomTooltipProps> = ({
     }
   };
 
-  // 审查 #89：延迟定时器必须随卸载清理 —— 否则在 delayMs 窗口内卸载时，
+  // 延迟定时器必须随卸载清理 —— 否则在 delayMs 窗口内卸载时，
   // 定时器仍会在卸载后触发 setVisible（对已卸载组件写状态）。
   useEffect(() => clearTimer, []);
 
@@ -45,7 +45,7 @@ export const Tooltip: React.FC<CustomTooltipProps> = ({
 
   if (!title) return children;
 
-  // 键盘可达（审查 #89）：React 的 onFocus/onBlur 映射到可冒泡的 focusin/focusout，
+  // 键盘可达：React 的 onFocus/onBlur 映射到可冒泡的 focusin/focusout，
   // 因此内部可聚焦元素（按钮/链接）获得焦点时同样展示提示；并用 aria-describedby 把提示
   // 与控件关联（role="tooltip" 已有，此处补上被描述对象的引用）。
   const child = React.isValidElement(children)

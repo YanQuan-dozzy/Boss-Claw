@@ -9,6 +9,8 @@
 // 安全口径：本句柄只暴露「只读探索 + 半自动预填 + 触发自动投递」能力；真正的发送校验由
 // webview preload 的 domApply / Workbench 引擎执行（招呼语非空、外部网申跳过、气泡确认、
 // 风控即停），controlRuntime 只在 executionMode='auto' 时才允许触发发送。
+import type { JobPlatform } from '@/lib/bossclaw/platforms';
+
 export interface BrowserTabInfo {
   id: string;
   url: string;
@@ -52,8 +54,23 @@ export interface BrowserHandle {
   activeTab: () => BrowserTabInfo | null;
   tabs: () => BrowserTabInfo[];
   loadURL: (url: string, tabId?: string) => void;
-  /** BOSS 官方搜索岗位列表（只读） */
-  joblist: (query: string, city?: string, page?: number, pageSize?: number) => Promise<unknown>;
+  /**
+   * 岗位列表读取（只读）。
+   *
+   * `platform` 决定「去哪个平台的标签取数据」，缺省按 BOSS 处理：
+   *   · boss —— 走 BOSS 官方 wapi `joblist.json`（preload 用**相对路径**请求，按标签自身 origin 解析，
+   *     因此只能落在 BOSS 标签上）；
+   *   · 其余平台 —— 没有同源列表接口，实现方必须**当场回错**（`{ error }`），
+   *     **不得**静默把请求发到别的平台标签：跨域相对路径只会拿到 404 / HTML，
+   *     上层只看到「获取失败」，无法归因为路由错误（见 issue #30）。
+   */
+  joblist: (
+    query: string,
+    city?: string,
+    page?: number,
+    pageSize?: number,
+    platform?: JobPlatform
+  ) => Promise<unknown>;
   /** BOSS 官方岗位卡片（详情，只读） */
   jobCard: (encryptJobId: string) => Promise<unknown>;
   /** 读取当前/指定 tab 的页面文本与列表卡摘要（只读） */

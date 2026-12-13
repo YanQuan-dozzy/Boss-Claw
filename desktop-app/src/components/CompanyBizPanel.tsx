@@ -1,4 +1,4 @@
-// components/CompanyBizPanel.tsx —— 岗位卡里的「企业工商信息」（P1-5 A 层）
+// components/CompanyBizPanel.tsx —— 岗位卡里的「企业工商信息」（A 层）
 //
 // 为什么做成独立组件：工作台岗位卡已经有 3 个状态分支各一套按钮，把工商逻辑塞进 Workbench
 // 会让那个 3200+ 行的文件再长一截；这里只做三件事 —— 展示已采字段 / 触发一次只读采集 / 明说没采到什么。

@@ -4,13 +4,13 @@
 // <webview preload> 运行在**隔离世界**（contextIsolation: true），在隔离世界改 navigator 对页面
 // 完全无效，补丁必须送**主世界**执行；因此本模块只产出字符串，由调用方注入。
 //
-// ⚠️ 注入通道**只有一条**（2026-10-02 实测后收敛，勿再写成两条）：
+// ⚠️ 注入通道**只有一条**（实测后收敛，勿再写成两条）：
 //   main.cjs 的 injectStealth —— did-start-loading + dom-ready 双时机执行
 //     （`wc.executeJavaScript(stealth.buildStealthScript(...))`）
 // 曾计划让 webview.cjs 在 preload 阶段用 webFrame.executeJavaScript 抢更早的时机，**已放弃**：
 //   实测其执行时机**仍晚于页面第一段内联脚本**（head 采样时补丁标记为 null），与主进程通道等价
 //   却多一层依赖；另实测 preload 内 require 向上跳出目录会 module not found（仅同目录相对路径可用）。
-// 详见 webview.cjs 顶部注释、docs/内置浏览器反检测评估报告-2026-10-02.md §5。
+// 详见 webview.cjs 顶部注释。
 //   唯一能抢在文档创建前注入主世界的是 CDP Page.addScriptToEvaluateOnNewDocument（路线 B，见报告 §6）。
 //
 // 注入脚本自身幂等（脚本内有 __bossclawStealth 标记守卫），重复执行无副作用。
@@ -27,7 +27,7 @@
 // =====================================================================
 // 目标浏览器画像（单一权威）
 // =====================================================================
-// 来源：用户抓包得到的「真机浏览器 → www.zhipin.com」请求头样本（2026-10-03）。
+// 来源：用户抓包得到的「真机浏览器 → www.zhipin.com」请求头样本。
 // 一份画像同时驱动三处，保证三者**永不互相矛盾**：
 //   ① session.setUserAgent                  —— UA 字符串
 //   ② session.webRequest.onBeforeSendHeaders —— 请求头（服务端直接可见）
@@ -124,15 +124,15 @@ const PATCH_KEYS = [
 
 // ===== 默认关闭项（实测驱动，不是推测）=====
 //   webdriver : Electron 42.11.10（Chromium 148）实测 navigator.webdriver === false —— 本来就对，改写只会引入风险
-//               （审查 #115：原注写 "Electron 31.7.7"，属升级前实测标注；升级后行为未变，已同步版本号）
+// 原注写 "Electron 31.7.7"，属升级前实测标注；升级后行为未变，已同步版本号
 //   plugins   : 实测已有 5 项标准 PDF 插件、2 项 mimeTypes、instanceof PluginArray === true —— 完全正常
 //               （首版补丁反而把 isPluginArray 改成了 false，等于自己制造破绽）
-// languages 已移出本列表：2026-10-03 抓到真机样本 Accept-Language = "zh-CN,zh;q=0.9"，
+// languages 已移出本列表：抓到真机样本 Accept-Language = "zh-CN,zh;q=0.9"，
 //   对应 navigator.languages 应为 ['zh-CN','zh']，而 Electron 实测为 ['zh-CN','zh-Hans-CN']
 //   —— 有对照依据，故启用（默认值取 TARGET_PROFILE.languages）。
 // 教训：静态推断的 3 项高风险里有 2 项实测证伪；「等对照再改」比「先改了再说」安全得多。
 //
-// uaCh 于 2026-10-03（升级 Electron 42）移入本列表：profile 与内核版本对齐后，
+// uaCh 于（升级 Electron 42）移入本列表：profile 与内核版本对齐后，
 //   navigator.userAgentData 的**原生值就是正确值**，无需再改写 —— 少一层注入即少一层自曝风险。
 //   仅当 profile 与内核不一致（未来升级内核后忘了同步）才需要它，
 //   届时可用 BOSSCLAW_STEALTH=only=uaCh,toStringGuard 临时打开。
@@ -142,7 +142,7 @@ const STEALTH_VERSION = 1;
 /**
  * 幂等标记的**键名**（Symbol 描述符）。保留导出仅为兼容既有引用与日志。
  *
- * 审查 #42：原实现把它作为**字符串属性**挂在 `window` 上
+ * 原实现把它作为**字符串属性**挂在 `window` 上
  * （`Object.defineProperty(window, '__bossclawStealth', { enumerable: false })`）——
  * `enumerable:false` 挡不住 `Object.getOwnPropertyNames(window)` 扫描，等于把「本页被注入了
  * BossClaw 反检测补丁」写在了脸上，且 `configurable:false` 让页面永远擦不掉这个标记。
@@ -152,7 +152,7 @@ const STEALTH_VERSION = 1;
  *
  * 残留下限（如实记录）：`Object.getOwnPropertySymbols(document)` + `Symbol.keyFor()` 仍能取到它——
  * 常规指纹探针（枚举 window 字符串属性）已看不到。彻底消除需改由主进程按「webContents + 导航代际」
- * 去重、页面内不落任何标记（路线 B / 见 docs/内置浏览器反检测评估报告-2026-10-02.md）。
+ * 去重、页面内不落任何标记（路线 B）。
  */
 const STEALTH_MARK = '__bossclawStealth';
 /** 注入脚本里求值该标记的表达式（Symbol 键，避免字符串属性暴露） */
@@ -199,7 +199,7 @@ function buildStealthScript(opts) {
   });
   return `(function(){
   'use strict';
-  // 幂等守卫（审查 #42）：Symbol 键挂在 document 上 —— 字符串属性枚举 / getOwnPropertyNames(word)
+  // 幂等守卫：Symbol 键挂在 document 上 —— 字符串属性枚举 / getOwnPropertyNames(word)
   // 都看不到它；同一文档内的两次注入（did-start-loading + dom-ready）仍能正确去重。
   var MARK = ${STEALTH_MARK_EXPR};
   if (document[MARK]) return;
@@ -252,7 +252,7 @@ function buildStealthScript(opts) {
   }
 
   // ===== 2. UA-CH 对齐目标画像 =====
-  // 依据 2026-10-03 抓包样本重建：目标 Sec-CH-UA = "Not-A.Brand";v="24", "Chromium";v="146"
+  // 依据抓包样本重建：目标 Sec-CH-UA = "Not-A.Brand";v="24", "Chromium";v="146"
   //   → **不含 Google Chrome 品牌**。早先版本凭「UA 自称 Chrome 却没有 GC 品牌就是矛盾」的推断
   //     去补 Google Chrome，被样本证伪 —— 样本本身就是这个形态，且平台是接受的。
   // 做法：JS 层 brands **整体对齐目标画像**（与 onBeforeSendHeaders 写入的 Sec-CH-UA 同源，禁止两处各写一份）；
@@ -357,7 +357,7 @@ function buildStealthScript(opts) {
   }
 
   // ===== 4. languages =====
-  // 依据 2026-10-03 抓包样本 Accept-Language = "zh-CN,zh;q=0.9" → navigator.languages 应为 ['zh-CN','zh']。
+  // 依据抓包样本 Accept-Language = "zh-CN,zh;q=0.9" → navigator.languages 应为 ['zh-CN','zh']。
   // Electron 实测为 ['zh-CN','zh-Hans-CN']：第二项是「简体中文」的语言标签而非语言代码，与样本不符。
   if (ON.languages) {
     try {

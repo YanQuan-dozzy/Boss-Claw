@@ -53,6 +53,11 @@ export const DEFAULT_CONFIG: AppConfig = {
   // HR 回复提醒：AI 跟聊扫到 HR 新消息时弹一条（同会话 10 分钟内聚合一次）。
   // 默认开 —— 「HR 回了什么」用户完全看不到，是通知基建最该补的洞；嫌吵可在设置页单独关掉。
   hrReplyNotify: true,
+  // HR 回复自动跟聊（默认开=既有行为；关=只自动初次沟通，回复手动处理）
+  hrAutoReply: true,
+  // 免打扰：默认关闭（用户的作息差异大，不该替人决定）；开了之后普通通知累积到时段结束后合并成一条。
+  // 22:00–08:00 是跨零点写法，实现里按「分钟数比较 + 跨零点取反」处理，不要按小时简单比大小。
+  quietHours: { enabled: false, start: '22:00', end: '08:00' },
   betweenJobsSeconds: 20,
   // 活跃时段（模拟真人作息）：时段外自动暂停投递。
   // 依据：操作时间戳分布是**服务端可见的账号级长期统计**，指纹补丁掩盖不了「24 小时无睡眠」；
@@ -78,9 +83,9 @@ export const DEFAULT_CONFIG: AppConfig = {
   minSalaryPerMonth: 0,
   // 猎头过滤（对齐 AI-BossJob 的 excludeHeadhunters，默认关闭）
   excludeHeadhunters: false,
-  // 外包 / 驻场过滤（P2-2）：默认关闭 —— 判定只认「明确证据」，但误伤成本高，交给用户显式开启
+  // 外包 / 驻场过滤：默认关闭 —— 判定只认「明确证据」，但误伤成本高，交给用户显式开启
   excludeOutsourcing: false,
-  // 工作制度筛选（P2-2）：默认不限；未写明制度的岗位即使选了「只看双休」也放行
+  // 工作制度筛选：默认不限；未写明制度的岗位即使选了「只看双休」也放行
   restFilter: 'any',
   // 排除「JD 已过截止日期」的岗位（确定性硬约束）：默认开启 —— 触发源是猎聘 JD 里显式的
   // 「截止日期：YYYY年MM月DD日」字段，过期岗位无投递价值。判定只在 JD 写了截止日期时生效，
@@ -103,6 +108,9 @@ export const DEFAULT_CONFIG: AppConfig = {
   maxActionsPerMinute: 6,
   autoCooldownMinutes: 30,
   pausedUntil: 0,
+  // AI 跟聊：默认只回「已投递岗位」的会话；陌生会话（尤其是贷款/刷单/日结话术）不回，
+  // 避免拿用户账号对陌生人说话（复盘 C1）。需要放开时在设置里显式开启。
+  chatWatch: { replyUnmatched: false },
   // 内置浏览器：闲置超过 5 分钟的后台标签页自动关闭（当前激活标签不关闭，至少保留一个标签页）
   autoCloseIdleTabs: true,
   idleCloseMinutes: 5,
@@ -130,9 +138,11 @@ export const DEFAULT_CONFIG: AppConfig = {
     os: 'windows',
     pages: 1,
     prefer: false,
+    // 窗口默认后台化：不抢前台（用户实证失焦不影响工作；想围观时任务栏点开或切 visible）
+    backgroundMode: 'background',
   },
   model: {
-    // P1-10：默认模型名/端点由 providerPresets.ts 单源提供，勿再手写模型名（改一处即可）
+    // 默认模型名/端点由 providerPresets.ts 单源提供，勿再手写模型名（改一处即可）
     provider: DEFAULT_PROVIDER,
     baseUrl: PROVIDER_DEFAULTS[DEFAULT_PROVIDER].baseUrl,
     apiKey: '',

@@ -25,7 +25,7 @@ const databasePath = path.join(dataDir, 'data.json');
 fs.mkdirSync(dataDir, { recursive: true });
 
 // ===========================================================================
-// C-2 本地桥鉴权加固
+// 本地桥鉴权加固
 // ---------------------------------------------------------------------------
 // 原实现：令牌硬编码 `bossclaw-desktop-bridge`（config.json + 前端 bundle 三处同源）、
 // 经 URL query 传递；respond() 反射任意 Origin。=> 用户机器上任意网页（含 origin=null 的
@@ -113,11 +113,13 @@ function buildReport(database) {
   const events = database.events.filter((e) => new Date(e.ts).toLocaleDateString('zh-CN') === today);
   const sent = events.filter((e) => e.message === '投递成功');
   const failed = events.filter((e) => e.message === '投递失败');
-  const analyzed = events.filter((e) => String(e.message || '').startsWith('岗位分析完成'));
+  // 采集完成改由渲染层上报（见 lib/bridgeClient.ts::bridgeEvent）；旧的「岗位分析完成」
+  // 从没有写入方，保留会让日报永远显示 0，故改用真实存在的两类事件。
+  const collected = events.filter((e) => String(e.message || '').startsWith('采集完成'));
   const lines = sent.slice(0, 30).map((e) => `- ${e.data?.job?.title || '岗位'}${e.data?.job?.company ? ` · ${e.data.job.company}` : ''}`);
   return [
     `BossClaw 求职日报｜${today}`, '', `成功沟通：${sent.length}`, `沟通失败：${failed.length}`,
-    `岗位分析：${analyzed.length}`, `运行事件：${events.length}`, '',
+    `采集完成：${collected.length}`, `运行事件：${events.length}`, '',
     ...(lines.length ? lines : ['- 暂无成功沟通记录']), '', 'ByChris',
   ].join('\n');
 }
@@ -326,7 +328,7 @@ const server = http.createServer((request, response) => {
 
   // 请求体收集：用 chunk 数组 + 长度累加，而不是 `body += chunk` 后再对整个字符串算字节数。
   // 原写法在每个分片都对「已累积的整串」做一次 Buffer.byteLength 扫描（O(n²)）：18MB 简历按
-  // 64KB 分片约 280 次全串遍历，同步阻塞事件循环数秒，期间 /status、/report 全部无响应（审查 #3）。
+  // 64KB 分片约 280 次全串遍历，同步阻塞事件循环数秒，期间 /status、/report 全部无响应。
   const chunks = [];
   let size = 0;
   let tooLarge = false;
@@ -380,6 +382,17 @@ const server = http.createServer((request, response) => {
         } catch (error) {
           return reply(200, { ok: false, error: error.message });
         }
+      }
+      if (requestUrl.pathname === '/event') {
+        // 事件上报：求职日报（/report）与 /logs 的唯一数据来源。
+        // 之前 database.events 全仓无写入方，所以「日报」恒为空、等于一个会动但没内容的按钮。
+        const message = String(payload.message || '').slice(0, 200).trim();
+        if (!message) return reply(200, { ok: false, error: 'message required' });
+        database.events.push({ ts: Date.now(), message, ...(payload.data ? { data: payload.data } : {}) });
+        // 只留最近 1000 条：日报按天筛选，更早的没有消费方，留住只会把 data.json 撑大
+        if (database.events.length > 1000) database.events = database.events.slice(-1000);
+        saveDatabase(database);
+        return reply(200, { ok: true, events: database.events.length });
       }
       if (requestUrl.pathname === '/resume-text') {
         try {

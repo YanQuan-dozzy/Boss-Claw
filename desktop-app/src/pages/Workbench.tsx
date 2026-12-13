@@ -8,12 +8,12 @@
  * 右栏子模块：内置浏览器（BrowserView 多平台标签 webview，含 BOSS 等平台登录态与岗位详情页）
  */
 import { useEffect, useRef, useState, useMemo, useCallback, memo } from 'react';
-import { Button, Card, Empty, Progress, Tag, Typography, message, Segmented, Tooltip, Space, Select, Alert, Modal, Popconfirm } from 'antd';
+import { Button, Card, Empty, Progress, Tag, Typography, message, Segmented, Tooltip, Space, Select, Alert, Modal, Input, Checkbox } from 'antd';
 import {
   CheckOutlined, ReloadOutlined, EyeOutlined, SearchOutlined,
   StopOutlined, UndoOutlined, ThunderboltOutlined,
   PauseOutlined, CaretRightOutlined, InfoCircleOutlined, DeleteOutlined,
-  RobotOutlined, ExclamationCircleOutlined,
+  RobotOutlined, ExclamationCircleOutlined, StarFilled, StarOutlined,
 } from '@ant-design/icons';
 import { useDataStore } from '@/store/useDataStore';
 import { useRuntimeLogsStore, type LogLevel } from '@/store/useRuntimeLogsStore';
@@ -31,6 +31,7 @@ import FollowupPanel from '@/components/FollowupPanel';
 import { ChevronDown } from '@/components/ChevronDown';
 import { LogConsole } from '@/components/LogConsole';
 import { rerankPending, promoteApprovedToQueue } from '@/lib/bossclaw/priority';
+import { summarizeSkipped, skippedTotal } from '@/lib/bossclaw/skipSummary';
 import { analyzeJob, resolveQueueMinScore } from '@/lib/bossclaw/matching';
 import { fitLevelLabel } from '@/lib/bossclaw/fitLevel';
 import { isLocationExcluded } from '@/lib/bossclaw/locationFilter';
@@ -38,26 +39,34 @@ import { isCompanyExcluded } from '@/lib/bossclaw/companyFilter';
 import { MATCH_SCORE_COLOR, formatDateTime } from '@/lib/bossclaw/statsAggregate';
 import { isJdKeywordExcluded } from '@/lib/bossclaw/jdKeywordFilter';
 import { checkJobExpiry, isExpiryFilterEnabled, PLATFORM_EXPIRY_DEFAULT } from '@/lib/bossclaw/jobExpiry';
-// 岗位探活（P0-1）：出队前置（零成本）+ 投递页就绪后真实页面探测，判死转 skipped 不消耗配额/Token
+// 岗位探活：出队前置（零成本）+ 投递页就绪后真实页面探测，判死转 skipped 不消耗配额/Token
 import { judgeStoredLiveness, judgeLiveness, closedSkipPatch, isClosedJob, type LivenessVerdict } from '@/lib/bossclaw/liveness';
 import { makePendingItem, jobUrlKey, sameJobSoft } from '@/store/useDataStore';
-// P2-4 长列表窗口化：首屏只渲染前 N 张卡，滚到底自动增量
+// 长列表窗口化：首屏只渲染前 N 张卡，滚到底自动增量
 import { useListWindow } from '@/lib/hooks';
 import { sliceWindow, windowLabel } from '@/lib/listWindow';
-import { checkBossLogin } from '@/lib/bossLogin';
+import { checkBossLoginDetail } from '@/lib/bossLogin';
+// OpenClaw 桥接事件上报（可选模块；桥未启动时静默失败）——求职日报的数据来源
+import { bridgeEvent } from '@/lib/bridgeClient';
 import { stageToPhase, taskStageMetaFor } from '@/lib/bossclaw/taskState';
 import { jobCardStatus, scoreChip, JOB_ACTION_TIPS } from '@/lib/bossclaw/statusMeta';
 import { formatMetaLine, cleanTitle, decodeSalaryDigits } from '@/lib/bossclaw/jobDisplay';
-// 企业工商摘要（P1-5 A 层）：卡片上只显示一行状态/注册资本，详细字段在展开区的 CompanyBizPanel
+// 「待核实」原因分类：写库时归类、卡片上按类给不同处置建议（见 reviewReason.ts 头注释）
+import { classifyReviewReason, REVIEW_REASON_META } from '@/lib/bossclaw/reviewReason';
+// 失败诊断流水：把 apply-stage 的「卡在哪一步 / 每步多久」落成可复制的摘要
+import { buildDiagnostics, diagnosticsSummary, formatDiagnosticReport } from '@/lib/bossclaw/diagnostics';
+// 企业工商摘要（A 层）：卡片上只显示一行状态/注册资本，详细字段在展开区的 CompanyBizPanel
 import { bizProfileTag } from '@/lib/bossclaw/companyProfile';
 // 企业背调摘要（B/C 层）：只有中/高风险才在卡片上出提示标签，且明示「非权威、不拦截」
 import { dueDiligenceTag } from '@/lib/bossclaw/companyDueDiligence';
 import { meetsHrActivityFilter, HR_ACTIVITY_FILTER_LABEL } from '@/lib/bossclaw/hrActivity';
 import { detectInterviewMode } from '@/lib/bossclaw/interviewMode';
-// 岗位性质确定性过滤（P2-2）：外包 / 驻场 + 工作制度，fail-open（未说明一律放行）
+// 岗位性质确定性过滤：外包 / 驻场 + 工作制度，fail-open（未说明一律放行）
 import { checkJobNature } from '@/lib/bossclaw/jobNatureFilter';
 import { detectWorkSchedule } from '@/lib/bossclaw/workSchedule';
 import { buildSearchQueue, type SearchQueueItem } from '@/lib/bossclaw/searchUrl';
+// 工作台搜索 / 组合筛选 / 排序（纯函数层，回归见 workbench-filter-regression.mjs）
+import { filterJobs, sortJobs, cityOptions, WB_SORT_OPTIONS, type WbSortKey } from '@/lib/bossclaw/workbenchFilter';
 import { buildPlatformSearchQueue, bossCriteriaFromQueueItem, describePlatformCriteria, type PlatformSearchQueueItem } from '@/lib/bossclaw/platformUrls';
 import { collectFaultScope, platformEnabled, platformLabel, sortedEnabledPlatforms, PLATFORM_IDS, type JobPlatform } from '@/lib/bossclaw/platforms';
 import {
@@ -65,11 +74,12 @@ import {
   cooldownRemaining, classifyRiskCode, humanDelayMs, SAFETY_LIMITS, resolveCooldownMs, nextCooldownUntil,
 } from '@/lib/bossclaw/safety';
 import { sharedPacer, markDelivered, resetDeliveredSinceRest } from '@/lib/bossclaw/deliveryThrottle';
+import { shouldPreferStealthChannel } from '@/lib/bossclaw/engineRouting';
 // 活跃时段 / 批次休息（**唯一权威**，详见模块头注释）：
 // 操作时间戳是**服务端可见的账号级长期统计**，指纹补丁掩盖不了「24 小时无睡眠」「连续上百次不中断」
 import { isWithinActiveWindow, nextActiveStartMs, formatActiveWindow, batchRestDelayMs } from '@/lib/bossclaw/activityWindow';
 import { resolveCityCode, loadBossCityCodes } from '@/lib/bossclaw/searchUrl';
-import { camoufoxSearch, camoufoxSend, camoufoxStatus, isCamoufoxStopCode, isCamoufoxEnvCode, type CamoufoxJob } from '@/lib/bossclaw/camoufox';
+import { camoufoxSearch, camoufoxSend, camoufoxStatus, camoufoxView, isCamoufoxStopCode, isCamoufoxEnvCode, type CamoufoxJob } from '@/lib/bossclaw/camoufox';
 import { claimDelivery, isDeliveryClaimed, releaseDelivery } from '@/lib/bossclaw/deliveryLock';
 import type { JobMeta, PendingItem, TaskRun, TaskStage } from '@/lib/bossclaw/types';
 import { useAutoChatStore } from '@/store/useAutoChatStore';
@@ -96,7 +106,7 @@ const STATUS_TAG: Record<string, { color: string; label: string }> = {
   ignored: { color: 'default', label: '已忽略' },
 };
 
-// 投递页「是否还在招」探针的超时（P0-1）。超时 = 没拿到证据 = 放行（fail-open），
+// 投递页「是否还在招」探针的超时。超时 = 没拿到证据 = 放行（fail-open），
 // 不能把探针失败当关闭，否则网络抖动会静默吃掉在招岗位。
 const LIVENESS_PROBE_TIMEOUT_MS = 4000;
 
@@ -170,7 +180,7 @@ const BOSS_RESUME_URL = 'https://www.zhipin.com/web/geek/resume';
 const LogStream = memo(function LogStream() {
   const logs = useRuntimeLogsStore((s) => s.logs);
   const formattedLogs = useMemo(() => {
-    // 审查 #96：key 必须用**稳定 id**（store 在写入时生成）。原实现用 `${l.time}-${i}`，
+    // key 必须用**稳定 id**（store 在写入时生成）。原实现用 `${l.time}-${i}`，
     // 而 i 是 slice(-80) 窗口内的下标 —— 每来一条新日志整个窗口位移、所有 key 变化，
     // 使已 memo 的 LogItem 全量重挂载（大列表下可见的滚动卡顿 + 丢失 DOM 复用）。
     // 历史持久化数据可能缺 id（旧版本写入），此时才回落 `时间-窗口下标`。
@@ -192,7 +202,7 @@ const LogStream = memo(function LogStream() {
   );
 });
 
-// ===== 福利标签正则常量（P5-03）=====
+// ===== 福利标签正则常量 =====
 // computeWelfareTag 渲染期逐卡执行，原 51 条正则字面量内联在函数体内（每卡多次编译）；
 // 提到模块级一次编译，行为完全不变。
 const WF_WORK_GOOD: Array<readonly [string, RegExp]> = [
@@ -270,8 +280,8 @@ export default function Workbench() {
   const addPendingItem = useDataStore((s) => s.addPendingItem);
   const updatePending = useDataStore((s) => s.updatePending);
   const setPending = useDataStore((s) => s.setPending);
-  const removePending = useDataStore((s) => s.removePending);
-  const removePendingMany = useDataStore((s) => s.removePendingMany);
+  const softRemovePendingMany = useDataStore((s) => s.softRemovePendingMany);
+  const restoreRecentlyDeleted = useDataStore((s) => s.restoreRecentlyDeleted);
   const addLog = useRuntimeLogsStore((s) => s.addLog);
   const recomputeStats = useDataStore((s) => s.recomputeStats);
   // 采集任务联动：与「任务进度」页共用 taskRuns（采集时写入，任务进度页实时出现卡片）
@@ -298,10 +308,28 @@ export default function Workbench() {
   const [applyStage, setApplyStage] = useState<TaskStage | null>(null);
   const [filter, setFilter] = useState('all');
   const [showIgnored, setShowIgnored] = useState(false);
+  // 「被过滤岗位」汇总（跳过原因只写日志时用户只会觉得「岗位变少了」）：
+  // 汇总面板可看每类跳过数与依据，并可把某一条放行回「待确认」。
+  const [skipSummaryOpen, setSkipSummaryOpen] = useState(false);
+  // 本轮采集开始时的跳过数基线：采集结束时用差值提示「本次过滤了多少」
+  const skipBaselineRef = useRef(0);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [jobsExpanded, setJobsExpanded] = useState(false);
+  // ===== 搜索 / 组合筛选 / 排序 / 多选 =====
+  // 全部只做前端内存过滤（不查全库、不支持正则），所以条件变化必须能「一键还原」，
+  // 否则用户筛完忘了，会以为岗位被清空了（筛选区右侧常驻「已筛选 N 条 · 清除」提示）。
+  const [wbQuery, setWbQuery] = useState('');
+  const [wbPlatform, setWbPlatform] = useState<JobPlatform | 'all'>('all');
+  const [wbCity, setWbCity] = useState('');
+  const [wbMinScore, setWbMinScore] = useState(0);
+  const [onlyStarred, setOnlyStarred] = useState(false);
+  const [sortKey, setSortKey] = useState<WbSortKey>('smart');
+  // 多选：切 Tab / 换筛选时清空（跨 Tab 保留选择会让「确认」误伤看不见的岗位）
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // 备注输入的就地草稿：受控输入 + 失焦才落盘，避免每次按键都写一遍队列（上千条时会卡）
+  const [noteDraft, setNoteDraft] = useState<Record<string, string>>({});
   const webviewApi = useRef<WebviewApi | null>(null);
-  // P02：岗位解析请求的去重占位。extractLock 拒绝并发点击；seq token 让超时兜底不会串到新请求。
+  // 岗位解析请求的去重占位。extractLock 拒绝并发点击；seq token 让超时兜底不会串到新请求。
   const pendingExtract = useRef<{ resolve: (job: JobMeta) => void; seq: number } | null>(null);
   const extractSeq = useRef(0);
   const extractTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -322,7 +350,7 @@ export default function Workbench() {
   const deliveryInFlightRef = useRef(false);
   // 最近一次记录的投递阶段（用于进度日志去重：同一阶段反复回传时只记一条，避免刷屏）
   const lastApplyStageRef = useRef<TaskStage | ''>('');
-  // P01：runNext 互斥守卫。只允许一个投递循环在途；执行中再有触发则排队，结束后续跑。
+  // runNext 互斥守卫。只允许一个投递循环在途；执行中再有触发则排队，结束后续跑。
   // 解决多入口（running effect / handleDelivered / 失败分支 / 采集）并发进入 runNext，
   // 造成 activeId/applyStage 相互覆盖、看门狗绑错、waitForSlot 并发等待者超发动作预算的问题。
   const runNextLock = useRef(false);
@@ -337,7 +365,7 @@ export default function Workbench() {
   const visualActiveRef = useRef(false);
   const visualTabRef = useRef('');
   const collectDoneResolve = useRef<(() => void) | null>(null);
-  // P09：collect-progress 高频回传 → rAF 节流 setVisualItem，避免逐条进度整页重渲染
+  // collect-progress 高频回传 → rAF 节流 setVisualItem，避免逐条进度整页重渲染
   const visualItemBufRef = useRef<{ index: number; total: number; title: string; company: string; status: string; phase: string }>({ index: 0, total: 0, title: '', company: '', status: '', phase: '' });
   const visualsRafRef = useRef<number | null>(null);
   // 每批采集是否已打过「列表就绪」日志（webview 对每个搜索组合/重试都会发 list-ready，只取首个，避免刷屏）
@@ -353,7 +381,7 @@ export default function Workbench() {
   // analyzeJob（LLM 评分）常需 10-45s，远慢于采集滚动节奏（默认 1.5s/卡），且 LLM 缓存只对
   // 「完全相同 key」去重、不同岗位不可合并 → 不控并发会无界堆积 LLM 请求（易触发上游限流）。
   // 这里把突发放进受控队列（默认并发 3，config.analysisConcurrency 可调，1-8），
-  // 并订阅计数供 UI 展示「分析中 / 排队中」；手动「加入任务」路径有 P02 单解析锁，不经过此队列。
+  // 并订阅计数供 UI 展示「分析中 / 排队中」；手动「加入任务」路径有单解析锁，不经过此队列。
   const analysisQueueRef = useRef<ReturnType<typeof createAnalysisQueue> | null>(null);
   const [analysisStats, setAnalysisStats] = useState<AnalysisQueueStats>({ running: 0, queued: 0 });
   useEffect(() => {
@@ -424,26 +452,64 @@ export default function Workbench() {
 
   // ===== 防封号：限速器 + 投递节奏 =====
   // 限速器（pacer）与「连续投递计数」**不在本组件持有一份**：二者都是账号级保护，必须与
-  // 「自动沟通」引擎共享同一实例，否则并行运行时速率上限翻倍、批次休息间隔翻倍（见审查 #73）。
+  // 「自动沟通」引擎共享同一实例，否则并行运行时速率上限翻倍、批次休息间隔翻倍。
   const lastDeliveryAt = useRef(0);
   const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
   useEffect(() => { recomputeStats(); }, [pending, recomputeStats]);
 
-  // P09：卸载时取消未执行的 rAF，避免卸载后 setState
+  // 卸载时取消未执行的 rAF，避免卸载后 setState
   useEffect(() => () => {
     if (visualsRafRef.current != null) cancelAnimationFrame(visualsRafRef.current);
   }, []);
 
   const ensureBossLogin = async (): Promise<boolean> => {
     // CloakBrowser 使用独立浏览器 profile，persist:bossclaw 里的 cookie 探测对它无效；
-    // 是否登录以页面自身 page-status.loginWall 为准（waitTabReady 命中 reason='login' 即收口）。
-    // 否则会出现「Cloak 页面已登录、却因 Electron 会话没 cookie 被拦下」的假未登录。
-    if (useSettingsStore.getState().config.engineMode === 'cloak') return true;
+    // 是否登录只认**页面自身事实**（page-status 的 loginWall + 岗位卡数），不能拿 Electron
+    // 会话的 cookie 判定 —— 否则会出现「Cloak 页面已登录、却因会话没 cookie 被拦下」的假未登录。
+    if (useSettingsStore.getState().config.engineMode === 'cloak') {
+      // 只有「页面明确命中登录墙」（loginWall 且有 0 张岗位卡）才拦 —— 这是页面给出的确定结论。
+      // 探测不到（未开标签 / preload 未就绪 / 超时）不拦，交给后续 waitTabReady 的 reason='login'
+      // 收口（那里带页面事实与 URL，归因更准）。
+      // 原实现无条件 return true：登录失效时用户只看到「采不到结果」，没有任何「你可能没登录」的
+      // 归因，会把问题误当成分页或风控。
+      const api = webviewApi.current;
+      const tabId = api?.findTabByPlatform?.('boss') || api?.getFirstTabId?.() || '';
+      let st: any = null;
+      if (tabId) {
+        try { st = await api?.pageStatus?.(tabId); } catch { st = null; }
+      }
+      if (st && st.loginWall && !(Number(st.cards) > 0)) {
+        addLog('warn', `隐身浏览器命中登录墙（${st.url ? String(st.url).slice(0, 120) : 'BOSS 页面'}，卡片 ${Number(st.cards) || 0}）→ 判定为未登录`);
+        message.warning('隐身浏览器未登录 BOSS 直聘：请在右侧「隐身浏览器」窗口完成登录后重试');
+        return false;
+      }
+      return true;
+    }
     let v = useAppStore.getState().bossLoggedIn;
     if (v !== true) {
-      // 权威复核：缓存态可能因「DOM 误报 / 启动时序」停留在 false，现场重读 wt2 cookie 再定
-      try { v = await checkBossLogin(); useAppStore.getState().setBossLoggedIn(v); } catch { v = false; }
+      // 权威复核：缓存态可能因「DOM 误报 / 启动时序」停留在 false，现场重读 cookie + 服务端只读探针再定。
+      // 缺陷 D2/D3：此前只看 cookie 存在与否，「账号被风控」被显示成「已登录」，投递却全部失败；
+      // 现在按主进程三态（logged_in / login_expired / risk_control）分别提示，风控态不再误导用户重扫。
+      try {
+        const d = await checkBossLoginDetail();
+        v = d.loggedIn;
+        const app = useAppStore.getState();
+        app.setBossLoggedIn(v);
+        app.setBossRisk(
+          d.state === 'risk_control'
+            ? { code: d.riskCode ?? '37', message: d.riskMessage || '您的环境存在异常', at: d.at || Date.now() }
+            : null,
+        );
+        if (d.state === 'risk_control') {
+          message.error(`BOSS 环境异常（风控 ${d.riskCode ?? '37'}）：${d.riskMessage || '您的环境存在异常'} 请先在右侧浏览器人工处理验证码；若开着 VPN/代理，先关掉再试（重扫码解决不了 IP 异常）`);
+          return false;
+        }
+        if (d.state === 'login_expired') {
+          message.warning('BOSS 登录已过期（cookie 在但服务端已不认），请在右侧浏览器重新登录后重试');
+          return false;
+        }
+      } catch { v = false; }
     }
     if (v) return true;
     message.warning(v === false ? '请先在右侧浏览器登录 BOSS 直聘，未登录不能启动' : '正在检测 BOSS 登录状态，请稍候再试');
@@ -540,7 +606,7 @@ export default function Workbench() {
     // 同链接查重：记录已入队的同岗位（供解析后原地刷新或跳过重复，不直接早退，
     // 以便「已入队但信息错误」的旧卡能用本次权威解析数据自愈）
     const dupId = cleanUrl ? useDataStore.getState().pending.find((p) => jobUrlKey(p.job) === cleanUrl.toLowerCase())?.id : undefined;
-    // P02：拒绝并发点击（一次只允许一个岗位解析在途），并清理上一次兜底定时器
+    // 拒绝并发点击（一次只允许一个岗位解析在途），并清理上一次兜底定时器
     if (extractLock.current) {
       message.warning('正在解析上一个岗位，请稍候再点「加入任务」');
       return;
@@ -640,7 +706,7 @@ export default function Workbench() {
       }
     }
 
-    // 岗位性质过滤（P2-2）：外包 / 驻场、工作制度 —— 确定性规则、零 Token、只跳过不拦截后续流程
+    // 岗位性质过滤：外包 / 驻场、工作制度 —— 确定性规则、零 Token、只跳过不拦截后续流程
     const natureM = checkJobNature(job, cfg);
     if (natureM.excluded) {
       addPendingItem({ id: runId, runId, job, status: 'skipped', createdAt: Date.now(), retryCount: 0, deliveryGreeting: '', error: natureM.reason });
@@ -741,7 +807,25 @@ export default function Workbench() {
     recomputeStats();
   };
 
-  const startDelivery = () => { if (!running) setAutoAssist(true); };
+  // 投递阶段流水（失败诊断摘要的数据源）：只记 stage + 时间，最多 20 步，跑完即随失败写库
+  const applyTraceRef = useRef<{ stage: string; at: number }[]>([]);
+  const traceStep = (stage: string) => {
+    const list = applyTraceRef.current;
+    list.push({ stage, at: Date.now() });
+    if (list.length > 20) list.splice(0, list.length - 20);
+  };
+
+  // 隐身引擎能力边界（明示，不假装成功）：
+  // CloakBrowser 通道目前只接了采集，投递动作（start-apply / domApply）还没搬进去。
+  // 不拦的话用户点了「开始投递」只会看到岗位卡停在「投递中」，很容易被误当成平台风控。
+  const cloakBlocksDelivery = (): boolean => {
+    if (useSettingsStore.getState().config.engineMode !== 'cloak') return false;
+    message.warning('当前是 CloakBrowser 隐身引擎：只支持采集。自动投递请切到「WebView（默认）」或「Camoufox」引擎（设置 → 引擎）');
+    addLog('warn', 'CloakBrowser 引擎的投递链路尚未接入，本次启动已被拦截（采集不受影响）');
+    return true;
+  };
+
+  const startDelivery = () => { if (cloakBlocksDelivery()) return; if (!running) setAutoAssist(true); };
 
   // 批准即入队（approved_queue = 「投递中」）：点「批准」直接进投递队列，不再经过
   // 「待投递」中间态、也不必再点一次「一键投递」。招呼语非空校验保持不变（无招呼语仍拒绝批准）。
@@ -836,13 +920,53 @@ export default function Workbench() {
     // 而不是顶着 closedDetectedAt 直接被下次出队再判死一次。
     updatePending(id, {
       status: 'pending', retryCount: (item?.retryCount || 0) + 1, error: '',
-      riskBlocked: false, needsReview: false, closedDetectedAt: undefined, closedReason: undefined,
+      riskBlocked: false, needsReview: false, reviewReason: undefined, closedDetectedAt: undefined, closedReason: undefined,
     });
     addLog('info', '已重置该岗位，可重新分析/投递');
   };
 
   const onIgnore = (id: string) => updatePending(id, { status: 'ignored' });
   const onSkip = (id: string) => updatePending(id, { status: 'skipped' });
+
+  // 复制诊断摘要（失败卡用）：只含状态、错误、阶段耗时与引擎信息，不含简历 / 招呼语 / 密钥
+  const copyDiagnostics = async (p: PendingItem) => {
+    const text = formatDiagnosticReport(p, {
+      engine: useSettingsStore.getState().config.engineMode,
+      at: Date.now(),
+    });
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('当前环境不支持剪贴板');
+      await navigator.clipboard.writeText(text);
+      message.success('诊断摘要已复制（不含简历与密钥）');
+    } catch (e: any) {
+      message.warning(`复制失败：${e?.message || '请手动选择文本'}`);
+    }
+  };
+
+  // 「待核实」的两条人工出口（证据不足时由用户核对后决定，**全程不自动重发**）：
+  //   ① 已人工确认已发送 → 计为已投递（sentAt 记到当下，纳入今日统计）；
+  //   ② 确认未发送 → 重新入队（approved_queue），引擎启动后才会重试，不会后台偷偷发。
+  const onReviewMarkSent = (id: string) => {
+    const item = pending.find((p) => p.id === id);
+    updatePending(id, {
+      status: 'sent', sentAt: Date.now(), needsReview: false, reviewReason: undefined,
+      error: '', retryable: false,
+    });
+    addLog('info', `人工确认已发送：${cleanTitle(item?.job?.title, item?.job?.salary)}（未重发）`);
+    message.success('已标记为「已投递」');
+    recomputeStats();
+  };
+  const onReviewRequeue = (id: string) => {
+    const item = pending.find((p) => p.id === id);
+    updatePending(id, {
+      status: 'approved_queue', needsReview: false, reviewReason: undefined, error: '',
+      retryable: true, retryCount: (item?.retryCount || 0) + 1,
+      approvedAt: item?.approvedAt || Date.now(),
+    });
+    addLog('warn', `人工确认未发送，已重新入队：${cleanTitle(item?.job?.title, item?.job?.salary)}`);
+    message.success('已重新入队：下次启动投递引擎时会重试该岗位');
+    recomputeStats();
+  };
 
   const onRevert = (id: string) => {
     // 「撤回」只对队列中的岗位开放（approved_queue / approved）。终态（sent）已在下方拦截；
@@ -871,25 +995,64 @@ export default function Workbench() {
     if (useAppStore.getState().autoAssist) requestRunNext();
   };
 
-  // ===== 终态岗位删除（终态清理）=====
-  // sent / failed / skipped / ignored 都是终态：重试/忽略/跳过对它们无意义，此前只有 sent 有出口，
-  // 其余状态只能靠「显示已忽略/跳过」查看、无法清理，长期累积。
+  // ===== 可删岗位删除（待确认也纳入）=====
+  // 删除口径：只有「确认过」的岗位（approved / approved_queue，出口是「撤回」）不可删；
+  // 其余（待确认 pending / 已投递 sent / 失败 failed / 已跳过 skipped / 已忽略 ignored）随时可删。
   // 删除仅移除本地岗位记录：不影响已发出的消息，也不影响平台上的真实投递；
   // 相关计数随 pending 一起重算（数据源只有 pending 一处）。
-  const DELETABLE_STATUSES = ['sent', 'failed', 'skipped', 'ignored'];
+  const DELETABLE_STATUSES = ['pending', 'sent', 'failed', 'skipped', 'ignored'];
+  // 删除一律走「可撤销」：先把条目放进 recentlyDeleted 再出队，并给 8 秒撤销入口。
+  // 清理已投递这类动作的历史反馈是「删错了只能重新采集」，这里是最便宜的兜底。
+  const deleteWithUndo = (ids: string[], label: string) => {
+    const n = softRemovePendingMany(ids);
+    if (!n) return 0;
+    const key = `undo-delete-${Date.now()}`;
+    message.open({
+      key,
+      type: 'success',
+      duration: 8,
+      content: (
+        <span>
+          {label}（{n} 条）
+          <a
+            style={{ marginLeft: 8 }}
+            onClick={() => {
+              const back = restoreRecentlyDeleted();
+              message.destroy(key);
+              message.success(`已恢复 ${back} 条岗位记录`);
+            }}
+          >
+            撤销
+          </a>
+        </span>
+      ),
+    });
+    return n;
+  };
+
   const onDeleteTerminal = (id: string) => {
     const item = useDataStore.getState().pending.find((p) => p.id === id);
     if (!item) return;
-    if (!DELETABLE_STATUSES.includes(item.status)) { message.warning('仅终态岗位（已投递 / 失败 / 已忽略 / 已跳过）支持删除'); return; }
-    removePending(id);
-    // 防御：极端情况下引擎仍指向该卡（如刚投递完成即被删除），一并释放，避免残留 activeId 指向已删数据
-    if (id === activeId) {
-      setActiveId(null);
-      setApplyStage(null);
-    }
-    addLog('warn', `已删除岗位记录（${STATUS_TAG[item.status]?.label || item.status}）：${cleanTitle(item.job?.title, item.job?.salary)}`);
-    message.success('已删除该岗位记录');
-    recomputeStats();
+    if (!DELETABLE_STATUSES.includes(item.status)) { message.warning('已确认入队（待投递 / 投递中）的岗位不可删除，可先「撤回」再删'); return; }
+    // 用 Modal.confirm 而非 Popconfirm：Popconfirm 走 rc-trigger 弹层定位，系统开启「减少动画」时
+    // 确认框停在屏幕外 —— 用户点删除毫无反馈，表现为「岗位删不了」。
+    Modal.confirm({
+      title: `删除岗位记录「${cleanTitle(item.job?.title, item.job?.salary)}」？`,
+      content: `仅删除本地记录（${STATUS_TAG[item.status]?.label || item.status}），不影响已发出的消息与平台上的实际投递；删除后相关计数同步减少，8 秒内可撤销。`,
+      okText: '确认删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: () => {
+        deleteWithUndo([id], '已删除岗位记录');
+        // 防御：极端情况下引擎仍指向该卡（如刚投递完成即被删除），一并释放，避免残留 activeId 指向已删数据
+        if (id === activeId) {
+          setActiveId(null);
+          setApplyStage(null);
+        }
+        addLog('warn', `已删除岗位记录（${STATUS_TAG[item.status]?.label || item.status}）：${cleanTitle(item.job?.title, item.job?.salary)}`);
+        recomputeStats();
+      },
+    });
   };
 
   const onClearDelivered = () => {
@@ -903,7 +1066,7 @@ export default function Workbench() {
       okButtonProps: { danger: true },
       cancelText: '取消',
       onOk: () => {
-        removePendingMany(sentItems.map((p) => p.id));
+        deleteWithUndo(sentItems.map((p) => p.id), '已清理已投递记录');
         if (activeId && sentItems.some((p) => p.id === activeId)) {
           setActiveId(null);
           setApplyStage(null);
@@ -924,6 +1087,7 @@ export default function Workbench() {
   // 用户以为坏了，只能去右侧浏览器工具栏找「开始投递」（另一个按钮、另一套条件）。
   // 现在两者语义对齐：本按钮 = 入队 + 启动引擎（引擎已在跑则无操作可做，故禁用）。
   const onOneClickDeliver = () => {
+    if (cloakBlocksDelivery()) return;
     const { next, count } = promoteApprovedToQueue(pending, useSettingsStore.getState().config);
     const queued = pending.filter((p) => p.status === 'approved_queue').length;
     if (!count && !queued) { message.info('队列里没有待投递的岗位'); return; }
@@ -958,7 +1122,7 @@ export default function Workbench() {
     // needsReview（发送结果证据不足）不参与批量重试：可能其实已经发出，重试会造成重复消息。
     const retryable = pending.filter((p) => p.status === 'failed' && !p.riskBlocked && !p.needsReview);
     if (!retryable.length) { message.info('没有可重试的失败任务（需人工核对的岗位请单独确认后再重试）'); return; }
-    setPending(pending.map((p) => (p.status === 'failed' && !p.riskBlocked && !p.needsReview ? { ...p, status: 'approved_queue' as const, retryCount: (p.retryCount || 0) + 1, error: '', riskBlocked: false, needsReview: false, approvedAt: Date.now() } : p)));
+    setPending(pending.map((p) => (p.status === 'failed' && !p.riskBlocked && !p.needsReview ? { ...p, status: 'approved_queue' as const, retryCount: (p.retryCount || 0) + 1, error: '', riskBlocked: false, needsReview: false, reviewReason: undefined, approvedAt: Date.now() } : p)));
     addLog('info', `已重新投递 ${retryable.length} 个失败任务`);
     recomputeStats();
     startDelivery();
@@ -1017,7 +1181,7 @@ export default function Workbench() {
       pauseAssist(`今日 BOSS 已投递 ${sentToday} 条，达到该平台上限 ${cap} 条，投递已暂停（避免账号受限）`);
       return false;
     }
-    // 预算同步到共享 pacer（其内部夹到 SAFETY_LIMITS.MAX_ACTIONS_PER_MINUTE 硬上限；见审查 #22/#73）
+    // 预算同步到共享 pacer（其内部夹到 SAFETY_LIMITS.MAX_ACTIONS_PER_MINUTE 硬上限/#73）
     sharedPacer(cfg.maxActionsPerMinute);
     return true;
   };
@@ -1138,7 +1302,7 @@ export default function Workbench() {
         return false;
       }
     }
-    // 岗位性质过滤（P2-2）：与「加入任务」同口径（checkJobNature 唯一权威）
+    // 岗位性质过滤：与「加入任务」同口径（checkJobNature 唯一权威）
     const natureC = checkJobNature(job, cfg);
     if (natureC.excluded) {
       addSkipLogOnce('info', `跳过「${job?.title || '岗位'}」（${natureC.reason}；依据：${natureC.evidence}）`);
@@ -1181,6 +1345,27 @@ export default function Workbench() {
       return false;
     }
   }, [addPendingItem, addLog, addSkipLogOnce, flushLastSkipLog]);
+
+  // ===== 岗位「打开」入口跟随引擎设定 =====
+  // 多处调用点（活动任务「打开岗位」/ 待确认 / 已入队 / 终态卡「打开」）统一走此出口：
+  // stealth（camoufox.enabled 且 prefer 或 engineMode=camoufox）→ 隐身浏览器查看（带登录态，免重复登录）；
+  // 否则内置 webview 新标签（默认引擎，不弹系统浏览器）。查看失败回落 webview（可用性优先）。
+  const openJobByEngine = useCallback((job?: JobMeta) => {
+    const url = String(job?.url || '').trim();
+    if (!url) return;
+    const cfg = useSettingsStore.getState().config;
+    if (shouldPreferStealthChannel(cfg)) {
+      void camoufoxView(url, String(job?.platform || 'boss'), cfg.camoufox?.os)
+        .then((r) => {
+          if (!r.ok) {
+            message.warning(`隐身查看失败（${r.error || '未知原因'}），改用内置浏览器打开`);
+            webviewApi.current?.openInNewTab(url, job?.title);
+          }
+        });
+      return;
+    }
+    webviewApi.current?.openInNewTab(url, job?.title);
+  }, []);
 
   // 提取纯 encryptJobId（对齐旧 webview.cjs 口径）
   const extractEncryptJobId = useCallback((job: JobMeta): string => {
@@ -1256,6 +1441,7 @@ export default function Workbench() {
     updatePending(candidateId, { status: 'sent', error: '', sentAt: Date.now() });
     const c = useDataStore.getState().pending.find((p) => p.id === candidateId);
     addLog('success', `投递成功：${c?.job?.title || ''}（${c?.job?.company || ''}）`);
+    void bridgeEvent('投递成功', { job: { title: c?.job?.title, company: c?.job?.company, platform: c?.job?.platform } });
     setApplyStage(null);
     recomputeStats();
     // 标签页收尾必须在「首次验收暂停」分支之前完成：本条投递已终态成功，用于本次投递的标签页
@@ -1289,7 +1475,7 @@ export default function Workbench() {
   // ===== 可视化采集（对齐 job-claw-main：逐卡片滚动 + 高亮 + 点击展开详情）=====
   // 采集进度回传（collect-progress）：更新实时状态面板；phase=done 时入库
   const handleCollectProgress = useCallback((data: any) => {
-    // P09：写入缓冲，rAF 节流一次 setVisualItem（合并同一动画帧内的多条进度）
+    // 写入缓冲，rAF 节流一次 setVisualItem（合并同一动画帧内的多条进度）
     visualItemBufRef.current = {
       index: Number(data?.index ?? 0),
       total: Number(data?.total ?? 0),
@@ -1489,10 +1675,14 @@ export default function Workbench() {
       const unresolvedCities = [...new Set(queue.map((q) => q.location).filter(Boolean))] as string[];
       const badCities = unresolvedCities.filter((loc) => !resolveCityCode(loc));
       if (badCities.length) {
+        // 只在日志里写 → 用户数日才发现「怎么只有武汉」；必须可见。
+        message.warning(`以下目标城市无法识别，将按 BOSS 当前定位城市搜索（请在「设置-求职条件」核对城市名）：${badCities.join('、')}`, 9);
         addLog('warn', `以下目标城市无法识别，将按 BOSS 当前定位城市搜索（请在「设置-求职条件」核对城市名）：${badCities.join('、')}`);
       }
     }
 
+    // 记录跳过数基线：采集结束时提示「本次过滤了多少」（过滤器默认关闭，用户开了才会变）
+    skipBaselineRef.current = skippedTotal(summarizeSkipped(useDataStore.getState().pending));
     visualActiveRef.current = true;
     setVisualCollecting(true);
     setVisualPaused(false);
@@ -1626,9 +1816,26 @@ export default function Workbench() {
       addLog('info', `可视化采集「${item.keyword}」· ${item.location || '全国'} · ${item.employmentType || '不限'}（${qi + 1}/${queue.length}）`);
       let tabId = collectTabId;
       if (!webviewApi.current?.hasTab(tabId)) {
-        const t = webviewApi.current?.getFirstTabId?.() || webviewApi.current?.getActiveTabId?.();
-        if (!t) break;
-        tabId = t;
+        // 采集标签在采集过程中被关掉（标签数上限回收 / 用户手动关闭）时的重选**必须按平台**：
+        // 旧实现在这里直接退到「第一个标签」，非 BOSS 平台会因此把**别的平台标签**（通常是 BOSS）
+        // 导航到自己的搜索页 —— 采到的字段用的是错误平台的页面，用户那个标签也被顶掉
+        // （issue #30 观察到的「多平台采集字段错乱 / 链接缺失」）。
+        // 只有 BOSS 可以沿用「第一个主标签」的存量行为。
+        let retryTab = '';
+        if (platform === 'boss') {
+          retryTab = webviewApi.current?.getFirstTabId?.() || webviewApi.current?.getActiveTabId?.() || '';
+        } else {
+          retryTab = webviewApi.current?.findTabByPlatform?.(platform) || '';
+          if (!retryTab) {
+            retryTab = webviewApi.current?.openInNewTab?.(item.url, `${platformLabel(platform)} · 采集`, 'main') || '';
+            if (retryTab) await sleep(900);
+          }
+        }
+        if (!retryTab) {
+          addLog('warn', `「${keywordLabel(item.keyword)}」采集标签已关闭且无法重建（${platformLabel(platform)}），本平台剩余组合收口`);
+          break;
+        }
+        tabId = retryTab;
         visualTabRef.current = tabId;
       }
 
@@ -1743,6 +1950,12 @@ export default function Workbench() {
     setVisualCollecting(false);
     setVisualPaused(false);
     setVisualItem((v) => ({ ...v, status: '', phase: '' }));
+    // 被过滤岗位要有说法：不给数字，用户只会觉得「岗位变少了」
+    const skippedNow = skippedTotal(summarizeSkipped(useDataStore.getState().pending));
+    const skippedDelta = Math.max(0, skippedNow - skipBaselineRef.current);
+    if (skippedDelta > 0) {
+      message.info(`本次采集有 ${skippedDelta} 个岗位被过滤：点筛选区「跳过汇总」可看每类原因，并把需要的岗位放行回「待确认」`, 9);
+    }
     recomputeStats();
     addLog(
       wasStopped ? 'warn' : 'success',
@@ -1751,6 +1964,10 @@ export default function Workbench() {
         : `可视化采集${wasStopped ? '已停止' : '完成'}：共处理 ${processed} 个岗位（已按条件过滤入库）`
     );
     if (useAppStore.getState().autoAssist) requestRunNext();
+    // OpenClaw 日报的「采集完成」事件源（可选桥，未启动时静默失败）
+    if (!wasStopped && !loginBlocked) {
+      void bridgeEvent('采集完成', { platform, processed, keyword: queue[0]?.keyword || '' });
+    }
     // 未登录属「平台级」故障：只跳过本平台，剩余平台继续（与 collectFaultScope 的平台级口径一致）
     return loginBlocked ? 'skip' : 'done';
   };
@@ -1949,6 +2166,7 @@ export default function Workbench() {
     welfare: Array.isArray(j.welfare) ? j.welfare : [],
     recruiterName: j.recruiterName || '',
     publishTime: j.publishTime || '',
+    hrActive: j.hrActive || '',
   });
 
   /** 按指定平台执行一次采集（等待完成），返回本平台对整批队列的续行信号。
@@ -1958,7 +2176,7 @@ export default function Workbench() {
    *                      非 BOSS 平台骨架 `camoufox/platforms/base.py` 目前只有列表级）
    *   否则             → 内置浏览器 webview 可视化采集（BOSS 详情级 / 其余平台列表级，
    *                      智联的列表卡 JD 由 webview 侧按平台详情接口补齐）
-   * 历史行为是「非 BOSS 只能走 Camoufox」（当时 webview 链路只有 BOSS 选择器）；2026-09-15
+   * 历史行为是「非 BOSS 只能走 Camoufox」（当时 webview 链路只有 BOSS 选择器）；
    * webview 多平台化后放开闸门 —— 未安装 Camoufox 内核也能采集非 BOSS 平台（列表级）。
    * runIds 非空时只重跑这些搜索组合（「任务进度」页「开始/继续」的定向采集，忽略断点续采）。 */
   const runCollectFor = async (platform: JobPlatform, runIds?: string[]): Promise<CollectOutcome> => {
@@ -2079,7 +2297,7 @@ export default function Workbench() {
     })();
   }
 
-  // ---- 投递通道拆分（P4-02）：runNext 只保留「选岗位 + 预检 + 分派」。
+  // ---- 投递通道拆分：runNext 只保留「选岗位 + 预检 + 分派」。
   // 三条互异通道（非 BOSS DOM / Camoufox 隐身 / BOSS DOM）各自成函数，锁的 claim/release
   // 收进各自的 try/finally，把原先单函数 340 行 / 31 个 return 分散到函数边界（H8）。----
 
@@ -2224,8 +2442,15 @@ export default function Workbench() {
       return;
     }
     const errMsg = res.error || res.message || '投递失败';
-    updatePending(candidate.id, { status: 'failed', error: errMsg });
+    // 非 BOSS 通道此前只把 needsReview 用来暂停引擎、**没写进岗位记录** ——
+    // 用户回头看到的只是一条普通「失败」，连「可能需要人工核对」都不知道。
+    updatePending(candidate.id, {
+      status: 'failed', error: errMsg,
+      diagnostics: buildDiagnostics(applyTraceRef.current, { endAt: Date.now() }),
+      ...(res.needsReview ? { needsReview: true, retryable: false, reviewReason: classifyReviewReason(errMsg) } : {}),
+    });
     addLog('error', `投递失败：${nTitle}（${errMsg}）`);
+    void bridgeEvent('投递失败', { job: { title: candidate.job?.title, company: candidate.job?.company, platform: candidate.job?.platform }, error: String(errMsg).slice(0, 120) });
     if (res.needsReview) {
       // 猎聘 chat 口径：没能确认到「新增本人文字气泡」时证据不足 —— 保留会话标签供人工核对，
       // 既不自动重试也不继续下一条（避免重复给同一 HR 发消息）。
@@ -2243,21 +2468,27 @@ export default function Workbench() {
     }
   };
 
-  /** 通道 B：Camoufox 隐身投递（可选，设置「优先走隐身通道」时；仅 BOSS） */
+  /** 通道 B：Camoufox 隐身投递（判据见 engineRouting.shouldPreferStealthChannel） */
   const deliverCamoufox = async (candidate: PendingItem): Promise<void> => {
     const pf = String(candidate.job?.platform || 'boss') as JobPlatform;
-    const cfx0 = useSettingsStore.getState().config.camoufox || { enabled: false, os: 'windows', pages: 1, prefer: false };
-    if (!(cfx0.enabled && cfx0.prefer)) return;
+    const cfgC = useSettingsStore.getState().config;
+    const cfx0 = cfgC.camoufox || { enabled: false, os: 'windows', pages: 1, prefer: false };
+    // 守卫与 runNext 分派必须同判据：不一致会出现「分派进来、守卫静默返回」，
+    // 岗位停在「投递中」既不投递也不报错。
+    if (!shouldPreferStealthChannel(cfgC)) return;
     const liveCandidate = useDataStore.getState().pending.find((p) => p.id === candidate.id);
     const greeting = String(liveCandidate?.deliveryGreeting || liveCandidate?.analysis?.greeting || candidate.deliveryGreeting || candidate.analysis?.greeting || '').trim();
     if (!greeting) { pauseAssist('招呼语为空，无法通过 Camoufox 投递，请补充后再试'); return; }
-    const jobId = extractEncryptJobId(candidate.job);
+    // BOSS 只需 encryptJobId；非 BOSS 走 Python platform deliver，必须带岗位 url（无 url 服务端拒绝投递）
+    const jobId = pf === 'boss' ? extractEncryptJobId(candidate.job) : String(candidate.job?.jobId || '').trim();
     if (!jobId) { pauseAssist('岗位缺少 jobId，无法通过 Camoufox 投递'); return; }
+    const jobUrl = pf === 'boss' ? '' : String(candidate.job?.url || '').trim();
+    if (pf !== 'boss' && !jobUrl) { pauseAssist('岗位缺少详情链接，无法通过 Camoufox 投递'); return; }
     try {
       deliveryInFlightRef.current = true;
       setApplyStage('open_job');
       addLog('info', `通过 Camoufox 隐身通道投递：${candidate.job?.title || '岗位'}`);
-      const st = await camoufoxStatus();
+      const st = await camoufoxStatus(pf);
       if (!st.ready) { pauseAssist('Camoufox 引擎未就绪：' + (st.message || '请到设置页检测')); return; }
       setApplyStage('send_message');
       // 共享占位锁：若该岗位正被后台「自动沟通」投递，则工作台跳过（交给认领方）
@@ -2277,7 +2508,13 @@ export default function Workbench() {
           addLog('warn', `已暂停：${candidate.job?.title || '岗位'}（Camoufox 发送未下发，岗位仍在投递队列中）`);
           return;
         }
-        cfxResult = await camoufoxSend(jobId, greeting, cfx0.os);
+        cfxResult = await camoufoxSend(jobId, greeting, cfx0.os, {
+          platform: pf,
+          url: jobUrl,
+          company: String(candidate.job?.company || ''),
+          recruiterName: String(candidate.job?.recruiterName || ''),
+          jobTitle: String(candidate.job?.title || ''),
+        });
       } finally {
         releaseDelivery(candidate.id, pf);
       }
@@ -2299,7 +2536,7 @@ export default function Workbench() {
         return;
       }
       if (isCamoufoxStopCode(code)) {
-        updatePending(candidate.id, { status: 'failed', error: msg, retryable: false, riskBlocked: true });
+        updatePending(candidate.id, { status: 'failed', error: msg, retryable: false, riskBlocked: true, diagnostics: buildDiagnostics(applyTraceRef.current, { endAt: Date.now() }) });
         addLog('error', `Camoufox 投递命中风控码 ${code}：${msg}。立即暂停并进入冷却，请人工处理，切勿重复重试。`);
         useSettingsStore.getState().setConfig({ pausedUntil: nextCooldownUntil(useSettingsStore.getState().config, classifyRiskCode(code)) });
         setApplyStage(null);
@@ -2424,7 +2661,7 @@ export default function Workbench() {
             return;
           }
           if (!webviewApi.current) return;
-          // P0-1 探活（第二档，真实页面）：页面已就绪、节流也已等满，读一次正文确认岗位还在。
+          // 探活（第二档，真实页面）：页面已就绪、节流也已等满，读一次正文确认岗位还在。
           // 放在「点击」之前 —— 时序不变，也不额外开页面（复用当前标签）；探针失败一律放行。
           const pageLive = await probeTabLiveness(domTab, candidate);
           if (pageLive.dead) {
@@ -2492,7 +2729,7 @@ export default function Workbench() {
       return;
     }
     if (domResult.mode === 'closed') {
-      // P0-1：页面明确说岗位已关闭（或详情页被跳回列表页）→ 记 closedDetectedAt、转 skipped，
+      // 页面明确说岗位已关闭（或详情页被跳回列表页）→ 记 closedDetectedAt、转 skipped，
       // 不计失败、不重试、不消耗配额。evidence 写进日志便于用户复核平台是否误判。
       const liveness: LivenessVerdict = domResult.payload?.liveness || {
         dead: true,
@@ -2522,9 +2759,11 @@ export default function Workbench() {
     const needsReview = domResult.payload?.needsReview === true;
     updatePending(candidate.id, {
       status: 'failed', error: errMsg, retryable: !needsReview,
-      ...(needsReview ? { needsReview: true } : {}),
+      diagnostics: buildDiagnostics(applyTraceRef.current, { endAt: Date.now() }),
+      ...(needsReview ? { needsReview: true, reviewReason: classifyReviewReason(errMsg) } : {}),
     });
     addLog('error', `投递失败：${domTitle}（${errMsg}）`);
+    void bridgeEvent('投递失败', { job: { title: candidate.job?.title, company: candidate.job?.company, platform: candidate.job?.platform }, error: String(errMsg).slice(0, 120) });
     if (needsReview) {
       setApplyStage(null);
       recomputeStats();
@@ -2546,6 +2785,12 @@ export default function Workbench() {
     // 暂停守卫：暂停态下不允许再开新岗位（暂停瞬间 running 仍为 true 的路径仍可能触发本轮，
     // 若不加守卫会再开一个岗位页并真的投递出去）
     if (!useAppStore.getState().autoAssist) return;
+    // 引擎边界守卫：CloakBrowser 只接了采集，进到这里说明是定时任务/外部触发绕过按钮进来的，
+    // 同样要收口（否则会卡在「投递中」且没有任何归因）
+    if (useSettingsStore.getState().config.engineMode === 'cloak') {
+      pauseAssist('CloakBrowser 引擎不支持自动投递，请切换引擎后重试');
+      return;
+    }
     // 多平台适配：投递覆盖全部平台——BOSS 走 webview 官方接口；猎聘/智联/51Job
     // 分别新建对应平台标签页做 DOM 投递（见下方平台分派分支）。
     // 投递顺序完全由 rerankPending 决定（状态组 → 平台优先级 → priorityScore → AI 分 → 入队时间），
@@ -2569,13 +2814,15 @@ export default function Workbench() {
     setActiveId(candidate.id);
     // 复位暂停信号：上一轮暂停/停止留下的中止标记不能拦住本次重新启动
     deliveryAbortRef.current = false;
+    // 新岗位 = 新流水（诊断摘要只反映这一单）
+    applyTraceRef.current = [];
     lastApplyStageRef.current = '';
     setApplyStage('queued');
     addLog('info', `按匹配优先级投递：${candidate.job?.title || '岗位'}（AI ${candidate.analysis?.score || 0} 分）`);
     const url = String(candidate.job?.url || '').trim();
     if (!url) { pauseAssist('岗位缺少详情链接，无法投递'); return; }
 
-    // P0-1 探活（第一档，零成本）：只用已入库的标题 / 卡片文本判一次。
+    // 探活（第一档，零成本）：只用已入库的标题 / 卡片文本判一次。
     // 命中明确关闭证据就不开页面 —— 不消耗配额、不消耗 Token，也不计入失败。
     // 注意 judgeStoredLiveness 刻意不读 JD 正文（散文会误杀），见 liveness.ts 口径 2。
     const storedLive = judgeStoredLiveness(candidate.job);
@@ -2588,10 +2835,11 @@ export default function Workbench() {
     // 通道分派：非 BOSS → DOM 投递；BOSS 且优先隐身 → Camoufox；其余 → BOSS DOM。
     // 各通道内部自行 claim/release 投递锁（try/finally 保证配对），runNext 不再持有锁语义。
     const sendCfg = useSettingsStore.getState().config;
-    const cfx0 = sendCfg.camoufox || { enabled: false, os: 'windows', pages: 1, prefer: false };
     const pf = String(candidate.job?.platform || 'boss') as JobPlatform;
     if (pf && pf !== 'boss') { await deliverNonBoss(candidate, url); return; }
-    if (cfx0.enabled && cfx0.prefer) { await deliverCamoufox(candidate); return; }
+    // 判据收口（engineRouting）：engineMode 切到 camoufox 也算「显式要求隐身」，
+    // 不再只看设置卡里的 prefer 小开关，否则切引擎后投递仍回落 webview。
+    if (shouldPreferStealthChannel(sendCfg)) { await deliverCamoufox(candidate); return; }
     await deliverBossDom(candidate, url);
   };
 
@@ -2654,9 +2902,18 @@ export default function Workbench() {
     // 这些外来事件会被当成当前岗位的进度（日志里冒出上一个岗位的标题，甚至把阶段写错）。
     // 同一次投递内整页跳转（job_detail → 聊天页）tabId 不变，故正常流程不受影响。
     if (tabId && activeTabRef.current && tabId !== activeTabRef.current) return;
+    // 记一步阶段流水（诊断摘要用）：log / 诊断类事件不算阶段
+    traceStep(stage);
     // 暂停时会保留在途投递的 activeId；但若 activeId 已被清空而 DOM 等待槽仍在途，
     // 终态仍必须回写 —— 否则页面照常把招呼语发出去，工作台只能等兜底超时 → 误判「投递失败」。
     if (!active && !domWaitRef.current) return;
+
+    // openedAt 的写入方（首次写入即定）：fill_message = 沟通窗口已打开、编辑器已就绪；
+    // 说明这一单确实进入了「打开沟通窗口」这一步。此前该字段只有类型声明没有赋值点，
+    // 统计页的「打开率」与趋势因此恒为空（类型在、数据永远不来）。
+    if ((stage === 'fill_message' || stage === 'send_message') && active && !active.openedAt) {
+      updatePending(active.id, { openedAt: Date.now() });
+    }
 
     if (stage === 'risk') {
       if (domWaitRef.current) { domWaitRef.current('risk', { code: data?.code, message: data?.message || '' }, tabId); return; }
@@ -2823,11 +3080,118 @@ export default function Workbench() {
     return showIgnored ? base : base.filter((p) => !isHiddenStatus(p.status));
   }, [activeAll, rankedAll, filter, showIgnored]);
 
-  // P2-4 长列表窗口化：`ranked` 可达上千条，全量 `.map` 直出会让首屏与筛选切换都卡。
+  // ===== 搜索 / 组合筛选 / 排序 =====
+  // 纯逻辑在 lib/bossclaw/workbenchFilter.ts（回归脚本逐条断言），这里只做接线。
+  // 顺序固定「先筛后排」：排序是稳定的，所以在筛选后的子集上排不会打乱智能顺序。
+  const wbFilterState = { query: wbQuery, platform: wbPlatform, city: wbCity, onlyStarred, minScore: wbMinScore };
+  const wbFilterActive = Boolean(wbQuery.trim() || wbPlatform !== 'all' || wbCity || onlyStarred || wbMinScore > 0);
+  const cityOpts = useMemo(() => cityOptions(rankedAll), [rankedAll]);
+  const rankedFiltered = useMemo(
+    () => sortJobs(filterJobs(ranked, wbFilterState), sortKey),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ranked, wbQuery, wbPlatform, wbCity, onlyStarred, wbMinScore, sortKey],
+  );
+  // 多选只对「当前可见列表」生效：换筛选后把已不存在的 id 丢掉，避免批量操作误伤
+  const selectedVisible = useMemo(
+    () => rankedFiltered.filter((p) => selectedIds.has(p.id)),
+    [rankedFiltered, selectedIds],
+  );
+
+  // ===== 被过滤岗位汇总 + 单条放行 =====
+  // 分类口径唯一权威：skipSummary.ts（只读 error 文案里的固定短语，文案改了落「其它」不误分类）
+  const skipBuckets = useMemo(() => summarizeSkipped(pending), [pending]);
+  const skipCount = useMemo(() => skippedTotal(skipBuckets), [skipBuckets]);
+  // 放行：把一条被跳过的记录退回「待确认」。只改状态、不新增记录（原本就在队列里），
+  // 因此不会重复入库；放行后用户仍需走正常的「确认沟通」才会进投递队列。
+  const onReleaseSkipped = (p: PendingItem) => {
+    if (p.status !== 'skipped') return;
+    updatePending(p.id, { status: 'pending', error: '', retryable: undefined });
+    addLog('info', `已放行被跳过岗位：${cleanTitle(p.job?.title, p.job?.salary)}${p.job?.company ? ` @ ${p.job.company}` : ''}`);
+    message.success('已退回「待确认」');
+    recomputeStats();
+  };
+
+  // ===== 多选批量操作 =====
+  // 与「批量确认（全部待确认）/ 全部忽略」并存：那两个是全量动作，这里只作用于勾选项，
+  // 且**逐个沿用单条操作的校验**（招呼语为空不入队、投递中的不许删），不做静默兜底。
+  const resetWbFilter = () => {
+    setWbQuery('');
+    setWbPlatform('all');
+    setWbCity('');
+    setWbMinScore(0);
+    setOnlyStarred(false);
+    setSortKey('smart');
+    setSelectedIds(new Set());
+  };
+  const toggleSelect = (id: string) => setSelectedIds((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const allVisibleSelected = rankedFiltered.length > 0 && selectedVisible.length === rankedFiltered.length;
+  const toggleSelectAllVisible = () => {
+    setSelectedIds(allVisibleSelected ? new Set() : new Set(rankedFiltered.map((p) => p.id)));
+  };
+  const onBatchApprove = () => {
+    const targets = selectedVisible.filter((p) => p.status === 'pending');
+    if (!targets.length) { message.info('所选岗位里没有「待确认」的，无需确认'); return; }
+    Modal.confirm({
+      title: `确认所选 ${targets.length} 个岗位？`,
+      content: '缺少求职招呼语的岗位不会入队（仍留在「待确认」）。',
+      okText: '确认入队',
+      cancelText: '取消',
+      onOk: () => { approveAllNow(targets); setSelectedIds(new Set()); },
+    });
+  };
+  const onBatchIgnore = () => {
+    const targets = selectedVisible.filter((p) => p.status === 'pending' || p.status === 'approved');
+    if (!targets.length) { message.info('所选岗位里没有可忽略的（投递中/已投递不支持批量忽略）'); return; }
+    Modal.confirm({
+      title: `忽略所选 ${targets.length} 个岗位？`,
+      content: '标记为「已忽略」后可用「显示已忽略/跳过」查看并逐条恢复。',
+      okText: '确认忽略',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: () => {
+        const ids = new Set(targets.map((p) => p.id));
+        setPending(pending.map((p) => (ids.has(p.id) ? { ...p, status: 'ignored' as const } : p)));
+        addLog('info', `已批量忽略 ${ids.size} 个岗位`);
+        recomputeStats();
+        setSelectedIds(new Set());
+      },
+    });
+  };
+  const onBatchStar = () => {
+    const ids = new Set(selectedVisible.map((p) => p.id));
+    if (!ids.size) return;
+    setPending(pending.map((p) => (ids.has(p.id) ? { ...p, starred: true } : p)));
+    message.success(`已为 ${ids.size} 个岗位加星标`);
+    setSelectedIds(new Set());
+  };
+  const onBatchDelete = () => {
+    // 正在投递的岗位不给批量删：删除会让在途回传找不到落点（单条删除走终态口，口径一致）
+    const targets = selectedVisible.filter((p) => p.status !== 'approved_queue' && p.id !== activeId);
+    const blocked = selectedVisible.length - targets.length;
+    if (!targets.length) { message.warning('所选岗位都处于投递中，请先暂停/撤回后再删除'); return; }
+    Modal.confirm({
+      title: `删除所选 ${targets.length} 个岗位记录？`,
+      content: '仅删除本地记录，不影响平台上已发生的投递与聊天；删除后计数同步减少' + (blocked ? `。另有 ${blocked} 个投递中岗位已被跳过。` : '。'),
+      okText: '确认删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: () => {
+        deleteWithUndo(targets.map((p) => p.id), '已批量删除岗位记录');
+        addLog('warn', `已批量删除 ${targets.length} 个岗位记录`);
+        setSelectedIds(new Set());
+      },
+    });
+  };
+
+  // 长列表窗口化：`ranked` 可达上千条，全量 `.map` 直出会让首屏与筛选切换都卡。
   // 取舍见 `lib/listWindow.ts` 头注释：不用虚拟滚动库（卡片高度可变，固定行高必然跳动），
   // 改为「首屏 20 张 + 滚到底自动增量」，用户不滚就只有 20 张 DOM。
-  const listSource = useMemo(() => (jobsExpanded ? ranked : ranked.slice(0, 5)), [ranked, jobsExpanded]);
-  const listWindow = useListWindow(listSource.length, `${filter}|${showIgnored}|${jobsExpanded}`);
+  const listSource = useMemo(() => (jobsExpanded ? rankedFiltered : rankedFiltered.slice(0, 5)), [rankedFiltered, jobsExpanded]);
+  const listWindow = useListWindow(listSource.length, `${filter}|${showIgnored}|${jobsExpanded}|${wbQuery}|${wbPlatform}|${wbCity}|${onlyStarred}|${wbMinScore}|${sortKey}`);
   const visibleJobs = useMemo(() => sliceWindow(listSource, listWindow.shown), [listSource, listWindow.shown]);
 
   // 标签数字与各自列表同源：全部 = 未投递总数；其余 = 对应状态总数（含已投递）
@@ -2844,7 +3208,7 @@ export default function Workbench() {
   ];
 
   // ===== 岗位福利标签（welfareTag）=====
-  // P5-03：原实现是渲染期逐卡执行的纯函数（含 51 条正则），Workbench 任何 state 变化
+  // 原实现是渲染期逐卡执行的纯函数（含 51 条正则），Workbench 任何 state 变化
   // （采集期 visualItem rAF 节流 / 投递期 applyStage 高频变化）都会重跑全部可见卡片 × 全部正则。
   // 拆分：computeWelfareTag = 纯逻辑；welfareTag = 按「岗位 id + 输入语料指纹」的结果缓存。
   // 缓存键必须含语料指纹（welfare/cardText/description/title 长度），否则采集期
@@ -2930,7 +3294,7 @@ export default function Workbench() {
     );
   };
 
-  // P5-03：结果级缓存——语料指纹一致则直接复用上次的 ReactNode（返回 null 也缓存）
+  // 结果级缓存——语料指纹一致则直接复用上次的 ReactNode（返回 null 也缓存）
   const welfareCacheRef = useRef(new Map<string, React.ReactNode>());
   const welfareTag = useCallback((p: PendingItem) => {
     const corpusKey =
@@ -3213,7 +3577,7 @@ export default function Workbench() {
                 </div>
                 {activeItem.error && <div className="job-error">⚠ {activeItem.error}</div>}
                 <div className="delivery-task-actions delivery-task-actions--single">
-                  <Button size="small" icon={<EyeOutlined />} onClick={() => activeItem.job?.url && webviewApi.current?.openInNewTab(activeItem.job.url, activeItem.job?.title)}>打开岗位</Button>
+                  <Button size="small" icon={<EyeOutlined />} onClick={() => openJobByEngine(activeItem.job)}>打开岗位</Button>
                   <span className="action-spacer" />
                   <Button
                     size="small"
@@ -3243,9 +3607,76 @@ export default function Workbench() {
             block
             size="small"
             value={filter}
-            onChange={(val) => setFilter(val as string)}
+            onChange={(val) => { setFilter(val as string); setSelectedIds(new Set()); }}
             options={WB_FILTERS.map((f) => ({ value: f.key, label: f.label }))}
           />
+          {/* 搜索 + 组合筛选 + 排序：只对当前 Tab 的数组做内存过滤，不查全库、不支持正则。
+              筛选生效时右侧常驻「N → M / 清除」，避免用户以为岗位被清空了。 */}
+          <div className="wb-search-row">
+            <Input
+              allowClear
+              size="small"
+              prefix={<SearchOutlined />}
+              placeholder="搜公司 / 职位 / HR / 城市，空格分隔多关键词"
+              value={wbQuery}
+              onChange={(e) => { setWbQuery(e.target.value); setSelectedIds(new Set()); }}
+              style={{ flex: '1 1 200px', minWidth: 160 }}
+            />
+            <Select
+              size="small"
+              value={wbPlatform}
+              onChange={(v) => { setWbPlatform(v as JobPlatform | 'all'); setSelectedIds(new Set()); }}
+              style={{ width: 104 }}
+              options={[
+                { value: 'all', label: '全部平台' },
+                ...PLATFORM_IDS.filter((p) => platformEnabled(config, p)).map((p) => ({ value: p, label: platformLabel(p) })),
+              ]}
+            />
+            <Select
+              size="small"
+              value={wbCity}
+              onChange={(v) => { setWbCity(String(v || '')); setSelectedIds(new Set()); }}
+              style={{ width: 108 }}
+              options={[
+                { value: '', label: '全部城市' },
+                ...cityOpts.map((c) => ({ value: c.value, label: `${c.label}（${c.count}）` })),
+              ]}
+            />
+            <Select
+              size="small"
+              value={wbMinScore}
+              onChange={(v) => { setWbMinScore(Number(v) || 0); setSelectedIds(new Set()); }}
+              style={{ width: 96 }}
+              options={[
+                { value: 0, label: '不限分数' },
+                { value: 70, label: '≥ 70 分' },
+                { value: 80, label: '≥ 80 分' },
+                { value: 85, label: '≥ 85 分' },
+                { value: 90, label: '≥ 90 分' },
+              ]}
+            />
+            <Select
+              size="small"
+              value={sortKey}
+              onChange={(v) => setSortKey(v as WbSortKey)}
+              style={{ width: 132 }}
+              options={WB_SORT_OPTIONS}
+            />
+            <Button
+              size="small"
+              type={onlyStarred ? 'primary' : 'default'}
+              icon={onlyStarred ? <StarFilled /> : <StarOutlined />}
+              onClick={() => { setOnlyStarred((v) => !v); setSelectedIds(new Set()); }}
+              title="只看我加了星标的岗位"
+            >
+              只看星标
+            </Button>
+            {wbFilterActive && (
+              <Button size="small" type="link" onClick={resetWbFilter}>
+                清除筛选（{ranked.length} → {rankedFiltered.length}）
+              </Button>
+            )}
+          </div>
           <div className="wb-filter-toolbar">
             <button
               type="button"
@@ -3258,12 +3689,37 @@ export default function Workbench() {
                 <span className="wb-ignored-toggle__knob" />
               </span>
             </button>
+            <Button
+              size="small"
+              disabled={!skipCount}
+              onClick={() => setSkipSummaryOpen(true)}
+              title="查看被过滤器跳过的岗位与依据，可把某一条放回「待确认」"
+            >
+              跳过汇总（{skipCount}）
+            </Button>
             <div className="wb-filter-toolbar__right">
               <Button size="small" type="primary" icon={<ThunderboltOutlined />} onClick={onOneClickDeliver} disabled={!deliverableCount || running} title={running ? '投递引擎已在运行' : '把队列里已确认的岗位立刻开始投递（与右侧「开始投递」同一引擎开关）'}>一键投递</Button>
               <Button size="small" icon={<CheckOutlined />} onClick={onApproveAll}>批量确认</Button>
               <Button size="small" onClick={onRejectAll}>全部忽略</Button>
             </div>
           </div>
+          {selectedVisible.length > 0 && (
+            <div className="wb-batch-bar">
+              <Checkbox
+                checked={allVisibleSelected}
+                indeterminate={selectedVisible.length > 0 && !allVisibleSelected}
+                onChange={toggleSelectAllVisible}
+              >
+                已选 {selectedVisible.length} 个
+              </Checkbox>
+              <span className="wb-batch-bar__spacer" />
+              <Button size="small" type="primary" icon={<CheckOutlined />} onClick={onBatchApprove}>确认</Button>
+              <Button size="small" onClick={onBatchIgnore}>忽略</Button>
+              <Button size="small" icon={<StarFilled />} onClick={onBatchStar}>星标</Button>
+              <Button size="small" danger icon={<DeleteOutlined />} onClick={onBatchDelete}>删除</Button>
+              <Button size="small" type="link" onClick={() => setSelectedIds(new Set())}>取消选择</Button>
+            </div>
+          )}
         </div>
         <div className="wb-sort-hint">
           <InfoCircleOutlined className="wb-sort-hint__icon" />
@@ -3289,9 +3745,9 @@ export default function Workbench() {
           )}
         </div>
         <div className="wb-jobs">
-          {ranked.length === 0 ? (
+          {rankedFiltered.length === 0 ? (
             <div className="soft-block" style={{ padding: '40px 20px', textAlign: 'center' }}>
-              <Empty description="暂无任务。在右侧浏览器打开岗位后点「加入任务」" />
+              <Empty description={wbFilterActive ? '当前筛选条件下没有岗位，点上方「清除筛选」可还原' : '暂无任务。在右侧浏览器打开岗位后点「加入任务」'} />
             </div>
           ) : (
             <>
@@ -3317,25 +3773,25 @@ export default function Workbench() {
                   });
                   st.setRoute('mockInterview');
                 };
-                // 终态岗位统一删除入口（已投递 / 失败 / 已忽略 / 已跳过）：这些状态没有其他出口，
-                // 不给删除就只能永久堆积在「已投递」标签或「显示已忽略/跳过」里。
+                // 可删岗位统一删除入口（待确认 / 已投递 / 失败 / 已忽略 / 已跳过）：
+                // 确认走 onDeleteTerminal 内的 Modal.confirm（不用 Popconfirm——弹层屏外根因见该函数注释）。
                 const deleteTerminalButton = (statusLabel: string) => (
-                  <Popconfirm
-                    title={`删除该${statusLabel}岗位？`}
-                    description="仅删除本地岗位记录，不影响已发出的消息与平台上的实际投递；删除后相关计数同步减少。"
-                    okText="确认删除"
-                    cancelText="取消"
-                    okButtonProps={{ danger: true }}
-                    onConfirm={() => onDeleteTerminal(p.id)}
-                  >
-                    <Button size="small" danger icon={<DeleteOutlined />}>删除</Button>
-                  </Popconfirm>
+                  <Tooltip title={`删除该${statusLabel}岗位记录（仅删本地记录，可撤销）`}>
+                    <Button size="small" danger icon={<DeleteOutlined />} onClick={() => onDeleteTerminal(p.id)}>删除</Button>
+                  </Tooltip>
                 );
                 return (
                   <div key={p.id} className={'job-card ' + jobCardStatus(p) + (p.id === activeId ? ' is-active' : '')}>
                     <div className="job-header" role="button" tabIndex={0} aria-expanded={isExpanded}
                       onClick={() => toggleExpanded(p.id)}
                       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleExpanded(p.id); } }}>
+                      <span className="job-select" onClick={(e) => e.stopPropagation()}>
+                        <Checkbox
+                          checked={selectedIds.has(p.id)}
+                          onChange={() => toggleSelect(p.id)}
+                          aria-label={`选择「${p.job?.company || p.job?.title || '该岗位'}」`}
+                        />
+                      </span>
                       <div className="job-header-main">
                         <div className="job-title-row">
                           <div className="job-title">
@@ -3345,6 +3801,16 @@ export default function Workbench() {
                           <div className="job-header-badges">
                             {p.priorityRank != null && <span className="score-rank">#{p.priorityRank}</span>}
                             {chip.cls && <span className={'score-chip ' + chip.cls}>{chip.text}</span>}
+                            {/* 星标：纯本地记号（不参与排序权重与 AI 判定），配合「只看星标」筛选使用 */}
+                            <button
+                              className={'job-star-btn' + (p.starred ? ' is-on' : '')}
+                              type="button"
+                              title={p.starred ? '取消星标' : '加星标（可用「只看星标」筛出）'}
+                              aria-pressed={Boolean(p.starred)}
+                              onClick={(e) => { e.stopPropagation(); updatePending(p.id, { starred: !p.starred }); }}
+                            >
+                              {p.starred ? <StarFilled /> : <StarOutlined />}
+                            </button>
                             <button className="job-expand-btn" type="button" title={isExpanded ? '收起' : '展开'} onClick={(e) => { e.stopPropagation(); toggleExpanded(p.id); }}>
                               <ChevronDown rotate={isExpanded ? 0 : -90} size={11} />
                             </button>
@@ -3414,6 +3880,24 @@ export default function Workbench() {
                     </div>
                     {isExpanded && (
                       <div className="job-body" onClick={(e) => e.stopPropagation()}>
+                        {/* 私人备注：只存本地、可被搜索命中，**不喂给模型**、不进统计（避免隐私外泄与幻觉引用） */}
+                        <div className="job-note-editor">
+                          <span className="job-note-editor__label">备注</span>
+                          <Input.TextArea
+                            size="small"
+                            autoSize={{ minRows: 1, maxRows: 4 }}
+                            maxLength={200}
+                            showCount
+                            value={noteDraft[p.id] ?? p.userNote ?? ''}
+                            placeholder="例如「已投过这家」「HR 说下周联系」——只存本地，不会发给模型或 HR"
+                            onChange={(e) => setNoteDraft((m) => ({ ...m, [p.id]: e.target.value }))}
+                            onBlur={() => {
+                              const v = String(noteDraft[p.id] ?? p.userNote ?? '').trim().slice(0, 200);
+                              if (v !== String(p.userNote || '')) updatePending(p.id, { userNote: v });
+                              setNoteDraft((m) => { const next = { ...m }; delete next[p.id]; return next; });
+                            }}
+                          />
+                        </div>
                         {/* 求职进展（P1-6）：与投递状态正交，只做 HR 侧流程跟踪；未投递的岗位不展示 */}
                         {(p.status === 'sent' || p.progressStage) && (
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 0 8px' }}>
@@ -3465,6 +3949,35 @@ export default function Workbench() {
                       </div>
                     )}
                     {p.error && <div className="job-error">⚠ {p.error}</div>}
+                    {/* 失败诊断摘要：一行说清「卡在哪一步、每步多久」，可整段复制去报 issue */}
+                    {p.status === 'failed' && p.diagnostics?.length ? (
+                      <div className="job-diag">
+                        <Text type="secondary" style={{ fontSize: 12, lineHeight: 1.5 }}>
+                          过程：{diagnosticsSummary(p.diagnostics)}
+                        </Text>
+                        <Button size="small" type="link" onClick={() => copyDiagnostics(p)}>复制诊断摘要</Button>
+                      </div>
+                    ) : null}
+                    {/* 待核实：把「为什么不确定」说清楚，并给出两条人工出口（绝不自动重发） */}
+                    {p.needsReview && (() => {
+                      const meta = REVIEW_REASON_META[p.reviewReason || 'no_bubble'];
+                      return (
+                        <div className="job-review">
+                          <div className="job-review__head">
+                            <Tag color="orange" style={{ margin: 0 }}>待核实 · {meta.label}</Tag>
+                            <Text type="secondary" style={{ fontSize: 12, lineHeight: 1.5 }}>{meta.hint}</Text>
+                          </div>
+                          <Space size={8} wrap>
+                            <Button size="small" type="primary" icon={<CheckOutlined />} onClick={() => onReviewMarkSent(p.id)}>
+                              我已人工确认已发送
+                            </Button>
+                            <Button size="small" icon={<ReloadOutlined />} onClick={() => onReviewRequeue(p.id)}>
+                              确认未发送，重新入队
+                            </Button>
+                          </Space>
+                        </div>
+                      );
+                    })()}
                     <div className="job-actions">
                       {isPending ? (
                         // ===== 待确认：唯一可「确认沟通」的态（无招呼语会被 onApprove 拒绝）=====
@@ -3473,7 +3986,7 @@ export default function Workbench() {
                             <Button size="small" type="primary" icon={<CheckOutlined />} onClick={() => onApprove(p.id)}>确认沟通</Button>
                           </div>
                           <div className="job-actions-left">
-                            <Tooltip title={JOB_ACTION_TIPS.openInApp}><Button size="small" icon={<EyeOutlined />} onClick={() => p.job?.url && webviewApi.current?.openInNewTab(p.job.url, p.job?.title)}>打开</Button></Tooltip>
+                            <Tooltip title={JOB_ACTION_TIPS.openInApp}><Button size="small" icon={<EyeOutlined />} onClick={() => openJobByEngine(p.job)}>打开</Button></Tooltip>
                             <Tooltip title={JOB_ACTION_TIPS.mockInterview}><Button size="small" onClick={openMockInterview}>面试</Button></Tooltip>
                             <Tooltip title={JOB_ACTION_TIPS.ignore}><Button size="small" onClick={() => onIgnore(p.id)}>忽略</Button></Tooltip>
                           </div>
@@ -3488,7 +4001,7 @@ export default function Workbench() {
                             <Button size="small" icon={<UndoOutlined />} onClick={() => onRevert(p.id)}>撤回</Button>
                           </div>
                           <div className="job-actions-left">
-                            <Tooltip title={JOB_ACTION_TIPS.openInApp}><Button size="small" icon={<EyeOutlined />} onClick={() => p.job?.url && webviewApi.current?.openInNewTab(p.job.url, p.job?.title)}>打开</Button></Tooltip>
+                            <Tooltip title={JOB_ACTION_TIPS.openInApp}><Button size="small" icon={<EyeOutlined />} onClick={() => openJobByEngine(p.job)}>打开</Button></Tooltip>
                             <Tooltip title={JOB_ACTION_TIPS.mockInterview}><Button size="small" onClick={openMockInterview}>面试</Button></Tooltip>
                             <Tooltip title={JOB_ACTION_TIPS.ignore}><Button size="small" onClick={() => onIgnore(p.id)}>忽略</Button></Tooltip>
                           </div>
@@ -3507,7 +4020,7 @@ export default function Workbench() {
                             )}
                           </div>
                           <div className="job-actions-right">
-                            <Tooltip title={JOB_ACTION_TIPS.openInApp}><Button size="small" icon={<EyeOutlined />} onClick={() => p.job?.url && webviewApi.current?.openInNewTab(p.job.url, p.job?.title)}>打开</Button></Tooltip>
+                            <Tooltip title={JOB_ACTION_TIPS.openInApp}><Button size="small" icon={<EyeOutlined />} onClick={() => openJobByEngine(p.job)}>打开</Button></Tooltip>
                             <Tooltip title={JOB_ACTION_TIPS.mockInterview}><Button size="small" onClick={openMockInterview}>面试</Button></Tooltip>
                             {p.status === 'sent' ? (
                               // 已投递是终态：忽略/跳过对它无意义（此前两个按钮恒灰），替换为可用的「删除」
@@ -3538,10 +4051,10 @@ export default function Workbench() {
                   </Button>
                 </div>
               )}
-              {ranked.length > 5 && (
+              {rankedFiltered.length > 5 && (
                 <div className="job-expand-bar">
                   <Button size="small" type="link" onClick={() => setJobsExpanded((v) => !v)}>
-                    {jobsExpanded ? '收起' : `展开其余 ${ranked.length - 5} 个岗位`}
+                    {jobsExpanded ? '收起' : `展开其余 ${rankedFiltered.length - 5} 个岗位`}
                   </Button>
                 </div>
               )}
@@ -3564,6 +4077,49 @@ export default function Workbench() {
           overlaySuppressed={visualCollecting}
         />
       </div>
+
+      {/* 被过滤岗位汇总：分类计数 + 每条依据 + 单条放行（只改状态，不新增记录） */}
+      <Modal
+        title={`被过滤岗位汇总（${skipCount}）`}
+        open={skipSummaryOpen}
+        onCancel={() => setSkipSummaryOpen(false)}
+        width={760}
+        footer={<Button onClick={() => setSkipSummaryOpen(false)}>关闭</Button>}
+      >
+        {!skipCount ? (
+          <Typography.Text type="secondary">当前没有被过滤器跳过的岗位。</Typography.Text>
+        ) : (
+          <>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+              {skipBuckets.map((b) => (
+                <Tag key={b.kind} color="default" style={{ margin: 0 }}>{b.label} {b.count}</Tag>
+              ))}
+            </div>
+            <div style={{ maxHeight: 420, overflow: 'auto', paddingRight: 4 }}>
+              {skipBuckets.map((b) => (
+                <div key={b.kind} style={{ marginBottom: 16 }}>
+                  <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 6 }}>{b.label}（{b.count}）</div>
+                  {b.items.map((p) => (
+                    <div key={p.id} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '6px 0' }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 13 }}>
+                          {cleanTitle(p.job?.title, p.job?.salary)}
+                          {p.job?.company ? ` @ ${p.job.company}` : ''}
+                          {p.job?.location ? ` · ${p.job.location}` : ''}
+                        </div>
+                        <div style={{ fontSize: 12, opacity: 0.7, marginTop: 2, wordBreak: 'break-all' }}>
+                          {p.error || '（无依据记录）'}
+                        </div>
+                      </div>
+                      <Button size="small" onClick={() => onReleaseSkipped(p)}>放行</Button>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </Modal>
     </div>
   );
 }

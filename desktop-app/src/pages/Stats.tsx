@@ -72,9 +72,9 @@ import {
 import { buildDetailRows, buildSummaryRows, exportFilename, toCsv, type ExportKind } from '@/lib/bossclaw/statsExport';
 import { buildStatsReportHtml } from '@/lib/bossclaw/statsReport';
 import { PROGRESS_STAGE_META } from '@/lib/bossclaw/progressStage';
-// P1-1：评分校准（纯函数，只给结论不改分）
+// 评分校准（纯函数，只给结论不改分）
 import { buildCalibration, type CalibrationVerdict } from '@/lib/bossclaw/calibration';
-// P2-1：Offer 对比（纯本地决策矩阵，无 AI）
+// Offer 对比（纯本地决策矩阵，无 AI）
 import OfferComparePanel from '@/components/OfferComparePanel';
 import { STATUS_COLORS } from '@/theme';
 import { revealFile, saveCsvFile, saveReportPdf, type ExportOutcome } from '@/lib/bossclaw/statsExportRun';
@@ -371,7 +371,7 @@ export default function Stats() {
     [pending, taskRuns, directionPlan, config, range]
   );
 
-  // P1-1 评分校准：只读归因结果，不碰任何分数
+  // 评分校准：只读归因结果，不碰任何分数
   const calibration = useMemo(
     () => buildCalibration(snapshot.attribution.byFitLevel, snapshot.attribution.minSample),
     [snapshot]

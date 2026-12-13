@@ -1,4 +1,4 @@
-// control-schema-regression.mjs —— 控制桥能力描述与结构化错误（P1-6）回归断言
+// control-schema-regression.mjs —— 控制桥能力描述与结构化错误回归断言
 //
 // 为什么需要它：schema 的价值全在「覆盖完整」。漏一个 action，外部 agent 就永远发现不了它；
 // 多一个不存在的 action，agent 会调用一个必然失败的动作。这两件事都不会报错、只会让 agent 困惑。

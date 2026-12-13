@@ -43,7 +43,7 @@ export const ChatLogPanel = memo<ChatLogPanelProps>(function ChatLogPanel({
     return distanceToBottom <= 20;
   };
 
-  // P5-04：程序性滚动标记（与 LogConsole 同构）——smooth 动画中间帧的 scroll 事件
+  // 程序性滚动标记（与 LogConsole 同构）——smooth 动画中间帧的 scroll 事件
   // 会误把「回到最新」按钮重新置回，标记期间静默忽略，到底后解除。
   const programmaticScrollRef = useRef(false);
 

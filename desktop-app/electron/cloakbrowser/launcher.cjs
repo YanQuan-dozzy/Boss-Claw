@@ -291,7 +291,7 @@ async function createPage(tabId, url) {
       const title = page.title().catch(() => '');
       title.then(async (t) => {
         tab.title = t;
-        // P29：改用 Page 真实前后栈能力上报 canGoBack/canGoForward，不再硬编码 false（地址栏进退被禁用）
+        // 改用 Page 真实前后栈能力上报 canGoBack/canGoForward，不再硬编码 false（地址栏进退被禁用）
         let canGoBack = false;
         let canGoForward = false;
         try { canGoBack = await page.canGoBack(); canGoForward = await page.canGoForward(); } catch (e) { /* ignore */ }
@@ -497,5 +497,5 @@ module.exports = {
   get ready() { return state.ready; },
   get binary() { return state.binary; },
   get lastError() { return state.lastError; },
-  get starting() { return state.starting; }, // P26：透传真实启动态
+  get starting() { return state.starting; }, // 透传真实启动态
 };

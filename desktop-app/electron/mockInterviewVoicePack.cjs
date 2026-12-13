@@ -1,4 +1,4 @@
-// electron/mockInterviewVoicePack.cjs —— 导入音色包的探测、校验与运行时配置（P2 剩余）
+// electron/mockInterviewVoicePack.cjs —— 导入音色包的探测、校验与运行时配置
 //
 // 只做纯逻辑（读目录、判模型族、拼配置），不负责复制与落盘——那部分在 voiceRepo。
 // 探测按文件特征，不要求用户理解架构（方案 6.5.2）：
@@ -77,7 +77,7 @@ function findLexicon(files) {
  * MeloTTS 布局：根目录有**恰好叫 model.onnx** 的主模型 + tokens.txt + lexicon*.txt，
  * 但没有 voices.bin / 声码器 / 同名 .onnx.json。
  *
- * 为什么要单独判（2026-10-31 实测）：
+ * 为什么要单独判（实测）：
  *   ① 它没有 `.onnx.json`，按 Piper 规则会落进「原生 Piper 包，需转换」被错拒；
  *   ② 它**不需要 espeak-ng-data**（音素走 lexicon + 自带分词表）。而 buildEngineConfig 原本会把
  *      包里的 `dict/`（jieba 词表）当音素目录传下去，sherpa 直接报

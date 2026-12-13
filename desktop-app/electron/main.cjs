@@ -20,21 +20,29 @@ const mockInterviewRepo = require('./mockInterviewRepo.cjs');
 const mockInterviewBankRepo = require('./mockInterviewBankRepo.cjs');
 // 岗位队列文件仓储（issue #10：把 pending / qualifiedExports 从 localStorage 迁到 <userData>/queue/）
 const queueStore = require('./queueStore.cjs');
+// 定时任务判据（窗口 / 星期 / 去重 / 错过补触发）：主进程持有心跳，渲染层只执行动作
+const scheduleTimer = require('./scheduleTimer.cjs');
 // 语音运行时（utilityProcess 宿主 + 模型安装）；仅在模拟面试朗读时懒加载，不影响启动
 const speechInstall = require('./speechInstall.cjs');
 const speechService = require('./speechService.cjs');
 // 克隆音色的参考音频存储（<userData>/speech/voices/）
 const speechVoiceRepo = require('./mockInterviewVoiceRepo.cjs');
 const speechVoicePack = require('./mockInterviewVoicePack.cjs');
+// 出站文本唯一闸门（事故 A2）：`[object Object]` 曾被真实发给 20+ HR，校验放在所有发送路径的必经点。
+const { validateOutboundText } = require('./lib/outbound-text.cjs');
+// 登录「可用性」探针（缺陷 D3）：cookie 在 ≠ 服务端还认这个会话，纯判定在 lib 里，这里只负责联网与落盘。
+const {
+  BOSS_PROBE_URL, classifyProbe, shouldProbe, riskStaleReason, parseRiskReason, RISK_PROBE_FLOOR_MS,
+} = require('./lib/login-probe.cjs');
 
 // ===== 轻量日志：仅在 BOSSCLAW_DEBUG=1 或开发模式写文件；正常情况只走 console =====
 // 延迟访问 app（顶层 require 时 app 可能尚未就绪），且不影响其它调用方读取 dlog。
 let _debugLogEnabled = null;
-// P4-12 / 审查 #14：jc:webview-input 频率兜底的滑动窗口（近 60s 时间戳）——**按 guest webContents 分桶**。
+// jc:webview-input 频率兜底的滑动窗口（近 60s 时间戳）——**按 guest webContents 分桶**。
 // 原实现是模块级单一数组，所有标签页共用 60 条/分钟额度：一个标签页的高频动作会耗尽额度，
 // 使另一标签页的正常投递被误判「输入风暴」拒绝（表现为对端标签页莫名失败、日志显示 rate limited）。
 const inputWindows = new Map(); // senderId(number) -> number[]（时间戳）
-// 审查 H-14：已注册过 destroyed 清理的 guest webContents（WeakSet，随对象回收）——避免重复注册监听器
+// 已注册过 destroyed 清理的 guest webContents（WeakSet，随对象回收）——避免重复注册监听器
 const inputDestroyHooked = new WeakSet();
 function inputWindowFor(id) {
   let arr = inputWindows.get(id);
@@ -102,7 +110,7 @@ process.on('unhandledRejection', (reason) => {
 // 与 stealth.cjs 的补丁配合：该开关保证即使将来附加 CDP debugger（路线 B），
 // navigator.webdriver 也不会被 Chromium 置为 true。
 // 实测：Electron 42.11.10（Chromium 148）未附加时 webdriver 已是 false，故本开关属预防性加固。
-// （审查 #115：原注释标注的 "Electron 31.7.7" 为升级前版本，已按当前依赖订正；升级后行为未变。）
+// 原注释标注的 "Electron 31.7.7" 为升级前版本，已按当前依赖订正；升级后行为未变。
 try {
   app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 } catch (e) { /* 受限环境可能不允许，忽略即可 */ }
@@ -569,7 +577,7 @@ async function resetDataForVersion() {
     //    **必须 await**：clearStorageData 是异步的，旧实现「发起即返回」会让它与 createMainWindow 并发——
     //    用户在新装的 exe 首次启动后立刻在内置浏览器登录时，刚写入的 wt2 会被这次清理一并删掉，
     //    表现为「明明登录了却一直显示未登录、采集被登录墙拦下」。下界保留兜底上限（不阻塞启动），
-    //    但**上限触发时必须记 warn**，否则「清理被提前放行」这一风险情形会被静默吞掉（见审查 #76）。
+    //    但**上限触发时必须记 warn**，否则「清理被提前放行」这一风险情形会被静默吞掉。
     try {
       let clearTimer = null;
       const cleared = await Promise.race([
@@ -584,7 +592,7 @@ async function resetDataForVersion() {
     // 2) 清空 Camoufox 隐身引擎在 ~/.bossclaw 下的登录态与运行态文件。
     //    原实现只删 `camoufox-cookies.json` 一个文件，漏掉：分平台 cookie（camoufox-cookies-{platform}.json）、
     //    引擎探测态（engine-state.json）、采集断点（collection-progress.json）、本地桥数据（data.json）
-    //    —— v3「从零重建」后仍残留旧登录态/旧断点，会出现错误续跑或「虚假就绪」（见审查 #76）。
+    //    —— v3「从零重建」后仍残留旧登录态/旧断点，会出现错误续跑或「虚假就绪」。
     //    这里按白名单清理：cookie 一律按 `camoufox-cookies*.json` 通配（覆盖未来新增平台），
     //    其余文件显式列举，避免误删用户放在同目录的其它文件。
     try {
@@ -969,6 +977,24 @@ safeHandle('jc:camoufox-restart', async (_event, platform) => {
 
 // 渲染层调用隐身引擎桥（search/send/login），统一转发 127.0.0.1 请求
 safeHandle('jc:camoufox-call', async (_event, action, payload) => {
+  // ── 出站文本闸门（事故 A2，唯一必经点）────────────────────────────────
+  // 渲染层有多条发送路径（跟聊、招呼语、人工发送、外部通道），只有主进程这一层全都必经：
+  // 任何要发到 HR 面前的文本先过校验，拦截 [object Object] / JSON 文本 / undefined 字面量 /
+  // 未替换模板 / 空文本 / 超长文本；从对象里取出的正确文本回写到同一字段，避免桥侧再 stringify 一次。
+  // ⚠️ 字段名按动作取（send=greeting、chat=replyText/greeting、chatWatch=text）：
+  //    一开始照抄「send 都看 payload.text」的写法会把所有正常招呼语判成 NOT_TEXT。
+  const outboundField = action === 'send' ? 'greeting'
+    : action === 'chat' ? (payload && payload.mode === 'reply' ? 'replyText' : 'greeting')
+      : (action === 'chatWatch' && payload && payload.cmd === 'send') ? 'text'
+        : null;
+  if (outboundField) {
+    const check = validateOutboundText(payload && payload[outboundField]);
+    if (!check.ok) {
+      dlog('warn', 'outbound text rejected', { action, field: outboundField, code: check.code, message: check.message });
+      return { ok: false, code: check.code, error: check.message, rejected: true };
+    }
+    payload = Object.assign({}, payload, { [outboundField]: check.text });
+  }
   const python = await detectPython();
   if (!python) return { ok: false, error: '未检测到 Python 环境' };
   const env = await ensureCamoufoxDeps(python);
@@ -980,7 +1006,8 @@ safeHandle('jc:camoufox-call', async (_event, action, payload) => {
     const r = await startCamoufoxBridge(readyPython);
     if (!r.running) return { ok: false, error: r.error || '桥启动失败' };
   }
-  const pathMap = { search: '/search', send: '/send', chat: '/chat', chatWatch: '/chat-watch', login: '/login', logout: '/logout', clear: '/clear', platforms: '/platforms', progress: '/collection-progress' };
+  // view = 隐身查看岗位（可见窗口 + Cookie 注入，桥内 230s 兜底 < 此处 240s 超时）
+  const pathMap = { search: '/search', send: '/send', chat: '/chat', chatWatch: '/chat-watch', login: '/login', logout: '/logout', view: '/view', clear: '/clear', platforms: '/platforms', progress: '/collection-progress' };
   const apiPath = pathMap[action];
   if (!apiPath) return { ok: false, error: `unknown action: ${action}` };
   try {
@@ -990,7 +1017,15 @@ safeHandle('jc:camoufox-call', async (_event, action, payload) => {
       body: JSON.stringify(payload || {}),
       signal: AbortSignal.timeout((action === 'login' ? 360 : 240) * 1000),
     });
-    return await res.json();
+    const data = await res.json();
+    // 登录态真实性（问题 A3）：桥侧 code=31 明确表示「未登录 / 登录已失效」。
+    // cookie 存在 ≠ 登录有效 —— wt2 可能是服务端已作废的残留。把「最近一次操作被判定未登录」
+    // 记到 userData，供 jc:boss-login 做三态判定，避免 UI 长期显示「已登录」而投递静默失败。
+    try {
+      if (data && data.code === 31) writeLoginStale(data.message || '操作被判定为未登录');
+      else if (data && data.ok) clearLoginStale();
+    } catch (e) { dlog('warn', 'login-stale marker failed', { message: e?.message }); }
+    return data;
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
   }
@@ -1121,7 +1156,7 @@ async function createMainWindow() {
     },
   });
 
-  // 加载失败兜底（见审查 #87）：`loadURL` / `loadFile` 在失败时返回 reject 的 Promise；
+  // 加载失败兜底：`loadURL` / `loadFile` 在失败时返回 reject 的 Promise；
   // 不 catch 会落到全局 unhandledRejection（只记日志），窗口停在白屏且没有任何解释。
   // 这里 catch 后换成一句可读的提示页，并把失败原因带上，便于定位（Vite 退出 / dist 缺失等）。
   const loadWithFallback = (p, label) => {
@@ -1167,7 +1202,7 @@ async function createMainWindow() {
   }
 
   // === 白屏诊断日志（与 dlog 同一开关：BOSSCLAW_DEBUG=1 或未打包版；写入 debug-render.log）===
-  // 审查 #12 同源修正：原判据只认 `BOSSCLAW_DEBUG === '1'`，而 dlog / webviewDiag 用 isDebugEnabled()
+  // 同源修正：原判据只认 `BOSSCLAW_DEBUG === '1'`，而 dlog / webviewDiag 用 isDebugEnabled()
   // （`BOSSCLAW_DEBUG=1` **或** `!app.isPackaged`）→ 未打包开发版「主日志开、渲染诊断关」，
   // 排查白屏时恰好缺最关键的一份日志。统一到 isDebugEnabled()。仍需硬关时置 BOSSCLAW_DEBUG=0。
   if (isDebugEnabled()) {
@@ -1388,7 +1423,7 @@ async function createMainWindow() {
     // SSR 的 positionList 只有首屏那批，后续岗位由页面自己 POST /c/i/search/positions 取回并渲染
     // → 这些卡既没有 jobdetail 锚点、也不在索引里，于是拿不到岗位号（列表级采集的 JD 补齐
     // 靠 number 查详情，没 number 就补不了）。
-    // 该接口**无法由我们直接调用**（2026-09 实测：匿名 POST 返回 code 200 但 count=0 /
+    // 该接口**无法由我们直接调用**（实测：匿名 POST 返回 code 200 但 count=0
     // isVerification=1，需浏览器自身的校验），所以改为在主世界包一层 XHR / fetch，
     // 只**读**页面自己的响应，把里面「有 number + 岗位名」的对象并入 jobs 索引 → 再 annotate()。
     // 安全：包装是纯透传（不改参数、不改返回值）；解不出结构时天然 no-op；索引增长只影响标注，
@@ -1503,10 +1538,10 @@ async function createMainWindow() {
   });
 
   // ===== webview 诊断（写 userData/bossclaw-webview-diag.log；排查 preload 注入/IPC 失效）=====
-  // ⚠️ 落盘受 isDebugEnabled() 门控（审查 #12，见下方 webviewDiag）：仅 BOSSCLAW_DEBUG=1 或未打包版写盘。
+  // ⚠️ 落盘受 isDebugEnabled() 门控（见下方 webviewDiag）：仅 BOSSCLAW_DEBUG=1 或未打包版写盘。
   let webviewDiagPath = null;
   try { webviewDiagPath = path.join(app.getPath('userData'), 'bossclaw-webview-diag.log'); } catch {}
-  // 审查 #12：诊断落盘必须**与 dlog 同一开关门控**。原实现无条件 appendFileSync，且 console-message
+  // 诊断落盘必须**与 dlog 同一开关门控**。原实现无条件 appendFileSync，且 console-message
   // 命中正则（preload|uncaught|typeerror|is not 等常见字样）就调用 —— 报错频繁的站点会每秒大量同步写盘，
   // **用同步磁盘 IO 阻塞主进程事件循环**（窗口卡顿），而该文件对正式包用户无价值。
   // 需要诊断时置 BOSSCLAW_DEBUG=1（或跑未打包版本）即可恢复完整落盘。
@@ -1614,7 +1649,7 @@ async function createMainWindow() {
   });
   mainWindow.on('closed', () => { mainWindow = null; });
 
-  // ===== P30：渲染进程崩溃自愈 + 无响应检测 =====
+  // ===== 渲染进程崩溃自愈 + 无响应检测 =====
   // 背景：网络卡顿/大对象序列化可能导致渲染进程崩溃（render-process-gone）或主线程无响应
   // （unresponsive）。原实现无任何处理——崩溃后窗口变白、点击无反应，用户关窗即整个应用退出。
   // 这里做兜底：崩溃后自动 reload（限频防死循环）；无响应时记录日志便于定位。
@@ -1719,7 +1754,7 @@ safeHandle('jc:clipboard-write', (_event, text) => {
 
 /**
  * 给 Promise 加超时（毫秒）：`printToPDF` / 隐藏窗口 `loadURL` 偶发挂死时 Promise 永不 settle，
- * 会让渲染层「导出中」永久卡住、隐藏打印窗口不被回收（见审查 #77）。超时即 reject，由既有 catch 收口。
+ * 会让渲染层「导出中」永久卡住、隐藏打印窗口不被回收。超时即 reject，由既有 catch 收口。
  */
 function withTimeout(promise, ms, label) {
   let timer = null;
@@ -1736,7 +1771,7 @@ function withTimeout(promise, ms, label) {
 // printToPDF 传 margins:'none' 避免与 CSS 边距叠加。零额外依赖、中文由系统字体渲染。
 const { validatePdfItem, writeUniquePdf } = require('./resume-pdf-batch.cjs');
 
-// ===== 隐藏打印窗口（进程级复用，审查 #6）=====
+// ===== 隐藏打印窗口（进程级复用）=====
 // 原实现每份简历都 new BrowserWindow → printToPDF → destroy：批量导出 N 份就是 N 次窗口/渲染进程
 // 创建销毁，每次都要重建渲染进程、字体缓存与 GPU 上下文，耗时与内存抖动随份数线性放大
 // （批量上限 1000 份时尤其明显）。现在整个进程共用一个隐藏窗口：
@@ -1993,7 +2028,7 @@ safeHandle('jc:save-qualified-jobs', async (_event, defaultName, jsonText, dirOp
   }
   if (!json) return { ok: false, error: '无有效达标岗位数据' };
   let filePath;
-  // 审查 2026-10-21 B-3：dirOpt 只认「设置页登记过的导出目录」。
+  // dirOpt 只认「设置页登记过的导出目录」。
   // 旧实现直接 path.join(dirOpt, name) 静默落盘——渲染层传哪个目录就写哪个目录，且不弹框，
   // 等于开放了「在任意位置覆盖同名 .json」的写入口。现在与功能本意对齐：
   //   · 与已持久化目录一致 → 静默写（用户当初就是在设置页显式选了这个目录）；
@@ -2072,10 +2107,10 @@ safeHandle('jc:qualified-jobs-dir-pick', async () => {
 // ===== 经历补充材料：按路径选择 + 每次调用现读（不落缓存/不持久化内容） =====
 // 口径：渲染层只持有文件绝对路径；正文每次调用 AI 前经 jc:material-read 现读并重新解析，
 // 因此用户在外部改了素材文件即时生效，应用内不保存任何素材内容副本。
-// 素材扩展名白名单（P4-10 双端共享口径：选择对话框 filters 与读取校验必须一致）
+// 素材扩展名白名单（双端共享口径：选择对话框 filters 与读取校验必须一致）
 const MATERIAL_EXT_WHITELIST = ['pdf', 'docx', 'doc', 'md', 'markdown', 'txt', 'text'];
 /**
- * 补充材料「按路径读取」的防护口径（审查 H-6 / M-3 的**替代方案**）。
+ * 补充材料「按路径读取」的防护口径（的**替代方案**）。
  *
  * 报告原建议「仅允许 `materialPick` 选过的路径」。实测该口径有 UX 回归：用户历史已选的素材
  * 只记在渲染层 localStorage（`experienceMaterials`），主进程无从知晓 → 升级后全部判为未授权，
@@ -2133,12 +2168,12 @@ safeHandle('jc:material-read', async (_event, filePath) => {
     if (!stat.isFile()) return { ok: false, error: '不是文件' };
     // 单文件上限 20MB：避免超大素材拖垮解析与内存
     if (stat.size > 20 * 1024 * 1024) return { ok: false, error: '文件超过 20MB' };
-    // P4-10：扩展名白名单与 jc:material-pick 的 filters 同源
+    // 扩展名白名单与 jc:material-pick 的 filters 同源
     const ext = path.extname(p).replace(/^\./, '').toLowerCase();
     if (!MATERIAL_EXT_WHITELIST.includes(ext)) {
       return { ok: false, error: `不支持的素材格式：.${ext}（仅 PDF/DOCX/DOC/MD/TXT）` };
     }
-    // H-6 / M-3：敏感文件名/目录黑名单（凭据类、系统目录、浏览器与云凭据目录）
+    // / M-3：敏感文件名/目录黑名单（凭据类、系统目录、浏览器与云凭据目录）
     if (isSensitiveMaterialPath(p)) {
       return { ok: false, error: '拒绝读取：该路径属敏感文件/目录，不可作为简历补充材料' };
     }
@@ -2219,7 +2254,7 @@ safeHandle('jc:backup-write', async (_event, bundle) => {
   const ctl = backupCtl();
   const dir = ctl.readPointer();
   const filep = ctl.fileIn(dir);
-  // 审查 #29：临时文件名必须**每次唯一**。固定 `filep + '.tmp'` 时，两次并发写（心跳与
+  // 临时文件名必须**每次唯一**。固定 `filep + '.tmp'` 时，两次并发写（心跳与
   // 「立即备份」重叠、或多实例同时写同一目录）会写到同一个 tmp 再各自 rename ——
   // writeFile 截断 + 交叉写入 → rename 后可能得到一个内容残缺的备份文件（而它会被当作
   // 「完好备份」，直接毁掉恢复源）。唯一名 + rename 保证「要么旧文件、要么新文件」。
@@ -2266,7 +2301,7 @@ safeHandle('jc:backup-delete', async () => {
   }
 });
 
-// ===== 岗位队列：文件仓储（issue #10 / docs/存储迁移方案.md）=====
+// ===== 岗位队列：文件仓储（issue #10）=====
 // pending + qualifiedExports 从 localStorage 迁出到这里。渲染侧只交「已序列化字符串」，
 // 避免 25MB 级对象经 IPC 结构化克隆再二次序列化。
 safeHandle('jc:queue-load', async () => {
@@ -2285,7 +2320,7 @@ safeHandle('jc:queue-save', async (_event, text, seq, opts) => {
   }
 });
 
-// P3 per-item：日常自动保存只提交变化条目（upserts/deletes/order…），
+// per-item：日常自动保存只提交变化条目（upserts/deletes/order…），
 // 避免每次变更都在渲染侧 stringify 整包 25MB。
 safeHandle('jc:queue-save-patch', async (_event, text, seq) => {
   try {
@@ -2394,7 +2429,7 @@ safeHandle('jc:mock-interview-export-md', async (event, payload) => {
   }
 });
 
-// ===== 模拟面试 · 题库（P3：容器 / 题目 CRUD / 导入写入 / 索引缓存）=====
+// ===== 模拟面试 · 题库（容器 / 题目 CRUD / 导入写入 / 索引缓存）=====
 safeHandle('jc:mock-interview-bank-list', async () => {
   try {
     return mockInterviewBankRepo.list();
@@ -2497,7 +2532,7 @@ safeHandle('jc:mock-interview-bank-cache-write', async (_event, payload) =>
 );
 safeHandle('jc:mock-interview-bank-cache-clear', async () => mockInterviewBankRepo.clearIndexCache());
 
-// ===== 模拟面试 · 语音（本地 sherpa-onnx，P2：题干/追问朗读）=====
+// ===== 模拟面试 · 语音（本地 sherpa-onnx，：题干/追问朗读）=====
 safeHandle('jc:mock-interview-speech-status', async () => {
   try {
     return { ok: true, ...speechService.status() };
@@ -2646,7 +2681,7 @@ safeHandle('jc:mock-interview-asr-warmup', async () => {
   }
 });
 
-// ===== 模拟面试 · 克隆音色（P4-B：参考音频存 <userData>/speech/voices/）=====
+// ===== 模拟面试 · 克隆音色（参考音频存 <userData>/speech/voices）=====
 safeHandle('jc:mock-interview-voice-list', async () => {
   try {
     return speechVoiceRepo.list();
@@ -2848,7 +2883,7 @@ safeHandle('jc:fetch-url', async (_event, url) => {
   }
 });
 
-// P05：LLM 主进程代理（对齐 AGENTS.md「LLM 经预加载脚本代理真实请求」架构约定）。
+// LLM 主进程代理（对齐 AGENTS.md「LLM 经预加载脚本代理真实请求」架构约定）。
 // 渲染层不再直连 provider（规避部分端点 CORS 失败、统一主进程超时/错误口径），经此转发。
 // M-1：允许本机地址（本地模型服务如 Ollama），但**公网必须 https**（防 API Key 明文传输）；
 //     响应体加 32MB 上限（L-2），避免超大响应撑爆主进程内存。
@@ -2856,7 +2891,7 @@ safeHandle('jc:llm-proxy', async (_event, url, payload, apiKey, timeoutMs = 9000
   const chk = outboundUrlCheck(url, { allowLoopback: true, requireHttpsOffLoopback: true });
   if (!chk.ok) return { ok: false, status: 0, text: '', error: chk.error };
   const target = chk.url;
-  // P1-11：apiKey 从网页复制常带尾部空格/换行，trim 后再拼 Authorization 头，
+  // apiKey 从网页复制常带尾部空格/换行，trim 后再拼 Authorization 头，
   // 否则 fetch 会抛 `TypeError: Invalid value` 且被下面 catch 吞成模糊的失败信息。
   const key = String(apiKey || '').trim();
   const ctrl = new AbortController();
@@ -2876,7 +2911,7 @@ safeHandle('jc:llm-proxy', async (_event, url, payload, apiKey, timeoutMs = 9000
     return {
       ok: false, status: 0, text: '',
       error: timedOut ? 'timeout' : msg,
-      // P1-11：区分「超时 / 请求头非法 / 网络」，供渲染层给用户可定位的提示
+      // 区分「超时 / 请求头非法 / 网络」，供渲染层给用户可定位的提示
       hint: timedOut
         ? '请求超时：可增大模型请求超时上限或检查网络'
         : /invalid/i.test(msg)
@@ -2947,6 +2982,16 @@ ipcMain.on('jc:tray-prefs-set', (_event, prefs) => {
   if (trayPrefs.closeToTray) createTray();
   else destroyTray();
 });
+// ===== 定时任务判据（主进程持有）=====
+// 渲染层把任务快照同步过来（只含判据所需字段），主进程到点发 jc:schedule-fire；
+// 渲染层执行完回执 jc:schedule-fired —— fired=false 表示被守卫拦下，撤销记账让窗口内可重试。
+ipcMain.on('jc:schedule-sync', (_event, entries) => {
+  scheduleTimer.syncEntries(entries);
+});
+ipcMain.on('jc:schedule-fired', (_event, payload) => {
+  scheduleTimer.markFired(payload);
+});
+
 // 渲染层主动发通知（首次投递验收 / 风控暂停 / 定时任务完成）。
 // 主进程侧再校验一次 notify：偏好推送有延迟（设置页刚关就触发通知时不能漏拦）。
 ipcMain.handle('jc:notify', (_event, payload) => {
@@ -2978,6 +3023,54 @@ function cookieUrl(c) {
   const d = String(c.domain || '').replace(/^\.+/, '');
   return `https://${d || 'localhost'}`;
 }
+// ===== 登录态失效标记（问题 A3）=====
+// 文件：<userData>/login-stale.json { at, reason }。只在 code=31（未登录 / 登录失效）时写，
+// 桥侧调用成功时清。原因串对风控单独前缀（risk_control:37:…），避免把「被风控」误报成「该重扫码」。
+function loginStalePath() {
+  return path.join(app.getPath('userData'), 'login-stale.json');
+}
+function writeLoginStale(reason) {
+  try { fs.writeFileSync(loginStalePath(), JSON.stringify({ at: Date.now(), reason: String(reason || '') })); }
+  catch (e) { dlog('warn', 'write login-stale failed', { message: e?.message }); }
+}
+function clearLoginStale() {
+  try { if (fs.existsSync(loginStalePath())) fs.unlinkSync(loginStalePath()); }
+  catch (e) { dlog('warn', 'clear login-stale failed', { message: e?.message }); }
+}
+function readLoginStale() {
+  try {
+    if (!fs.existsSync(loginStalePath())) return null;
+    const raw = JSON.parse(fs.readFileSync(loginStalePath(), 'utf8'));
+    return { at: Number(raw?.at || 0), reason: String(raw?.reason || '') };
+  } catch { return null; }
+}
+// 最近一次可用性探针结果（进程内缓存；节流见 lib/login-probe.shouldProbe）
+let lastBossProbe = null;
+
+/**
+ * 缺陷 D3：一次真实只读请求，确认「这个登录态还能用」。
+ * 只返回判定结果，不抛错（探针失败绝不能把登录检测本身弄崩）。
+ */
+async function probeBossAvailability(cookies) {
+  try {
+    const jar = (cookies || []).filter((c) => c && c.name && c.value).map((c) => `${c.name}=${c.value}`).join('; ');
+    const res = await fetch(BOSS_PROBE_URL, {
+      method: 'GET',
+      headers: {
+        'Cookie': jar,
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36',
+        'Accept': 'application/json, text/plain, */*',
+        'Referer': 'https://www.zhipin.com/web/geek/job',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    const text = await res.text();
+    return { ...classifyProbe(res.status, text), httpStatus: res.status, at: Date.now() };
+  } catch (e) {
+    return { state: 'unknown', code: null, message: String((e && e.message) || e), evidence: 'network', at: Date.now() };
+  }
+}
+
 safeHandle('jc:boss-login', async () => {
   try {
     const ses = session.fromPartition('persist:bossclaw');
@@ -3007,9 +3100,70 @@ safeHandle('jc:boss-login', async () => {
       Object.entries(WEBVIEW_AUTH_COOKIE_HINTS).map(([pf, hints]) => [pf, hasAuth(pf, hints)]),
     );
     const wt2 = all.find((c) => c.name === 'wt2');
-    return { loggedIn: Boolean(wt2 && wt2.value), cookie: Boolean(wt2), platforms };
+    // ── 三态判定（问题 A3：wt2 假阳性）──────────────────────────────────────
+    // 旧实现只看「wt2 cookie 在不在」，两个反例让它必然说谎：
+    //   ① 服务端已作废的 wt2 仍是本地有效 cookie（未到 expirationDate）→ 显示已登录、投递全失败；
+    //   ② 桥侧操作已明确回过 code=31（未登录）→ cookie 还在，却继续显示已登录，用户以为不用重扫。
+    // 现在按证据强度分级：
+    //   logged_in        仅当「cookie 存在 + 未过期 + 最近没有 code=31 记录」
+    //   login_expired    cookie 存在但已过期 / 最近一次操作被判未登录（需重新扫码）
+    //   risk_control     服务端明确回风控码（37/38）—— 重扫码解决不了，别误导用户
+    //   logged_out       没有 wt2
+    const nowSec = Date.now() / 1000;
+    const cookieExpired = Boolean(wt2 && wt2.expirationDate && wt2.expirationDate > 0 && wt2.expirationDate < nowSec);
+    const stale = readLoginStale();
+    const riskStale = parseRiskReason(stale && stale.reason);
+    const loginStale = Boolean(stale) && !riskStale;
+    let state = 'logged_out';
+    if (wt2 && wt2.value) {
+      if (cookieExpired || loginStale) {
+        state = 'login_expired';
+        if (!stale) writeLoginStale('登录 cookie 已过期');
+      } else if (riskStale) {
+        state = 'risk_control';
+      } else {
+        state = 'logged_in';
+      }
+    }
+    // ── 可用性探针（缺陷 D3）：logged_in 只代表「本地有凭证」，真正确认「还能用」要打一次只读接口。
+    // 探针按 floor 节流；风控态把重探间隔拉到 6 小时（被警告后还每 10 分钟打接口，会把
+    // 「环境异常」继续推向「账户异常行为」），解封后能自动恢复成 logged_in。
+    let probe = null;
+    const probeFloor = (riskStale || (lastBossProbe && lastBossProbe.result && lastBossProbe.result.state === 'risk_control'))
+      ? RISK_PROBE_FLOOR_MS
+      : undefined;
+    if ((state === 'logged_in' || state === 'risk_control') && shouldProbe(lastBossProbe, probeFloor)) {
+      probe = await probeBossAvailability(all);
+      lastBossProbe = { at: Date.now(), result: probe };
+      if (probe.state === 'risk_control') {
+        writeLoginStale(riskStaleReason(probe));
+        state = 'risk_control';
+        dlog('warn', 'boss login risk control', { code: probe.code, message: probe.message });
+      } else if (probe.state === 'login_expired') {
+        writeLoginStale(`探针判定登录失效：${probe.message || ''}`);
+        state = 'login_expired';
+      } else if (probe.state === 'ok' && (riskStale || state === 'risk_control')) {
+        clearLoginStale();
+        state = 'logged_in';
+      }
+    }
+    return {
+      loggedIn: state === 'logged_in',
+      state,
+      probe,
+      riskCode: probe && probe.state === 'risk_control' ? probe.code : (riskStale ? riskStale.code : null),
+      riskMessage: state === 'risk_control'
+        ? (probe && probe.state === 'risk_control' ? probe.message : (riskStale && riskStale.message) || '环境存在异常')
+        : null,
+      at: Date.now(),
+      cookie: Boolean(wt2),
+      cookieExpired,
+      staleAt: stale ? stale.at : null,
+      staleReason: stale ? stale.reason : null,
+      platforms,
+    };
   } catch (e) {
-    return { loggedIn: false, error: String((e && e.message) || e) };
+    return { loggedIn: false, state: 'unknown', error: String((e && e.message) || e) };
   }
 });
 
@@ -3025,7 +3179,7 @@ safeHandle('jc:boss-logout', async (_event, platform) => {
     for (const c of all) {
       const name = String(c.name || '').toLowerCase();
       const domain = String(c.domain || '').toLowerCase();
-      // 与 jc:boss-login 的 hasAuth 同口径（审查 #100）：
+      // 与 jc:boss-login 的 hasAuth 同口径：
       //   · `=name` → 精确匹配（短名如 at/rt 只能精确，防子串误伤其它平台）；
       //   · 数组 → 数组内**任一**命中即可（退出登录的语义是「尽量清干净」，不像登录那样要求成对）；
       //   · 其余 → 子串匹配（沿用历史候选的宽松语义）。
@@ -3067,17 +3221,17 @@ safeHandle('jc:boss-logout', async (_event, platform) => {
 // 由 webview preload（webview.cjs）直接 ipcRenderer.send 到本主进程，event.sender 即 guest webContents。
 ipcMain.on('jc:webview-input', (event, payload) => {
   const wc = event.sender;
-  // P4-12：主进程侧频率兜底（渲染层自律之外的最后防线）。
+  // 主进程侧频率兜底（渲染层自律之外的最后防线）。
   // ⚠️ 阈值与「单次业务动作消耗的信道消息数」绑定，改动输入链路时必须同步复核：
   //   收口到真事件通道后，一次投递 = 立即沟通点击 + insertText + 发送点击（＋偶发弹窗确认）
   //   ≈ 3~4 条消息；ActionPacer 允许 8 动作/分钟 → 峰值约 32 条/分钟。
   //   旧阈值 16 是按「1 动作 ≈ 1~2 消息」定的，收口后会**把正常投递误判为输入风暴**，故同步上调。
-  // 双层判定：60 条/60s（均值）+ 20 条/10s（突发）；**按发送方标签页独立计数**（审查 #14）。
+  // 双层判定：60 条/60s（均值）+ 20 条/10s（突发）；**按发送方标签页独立计数**。
   // 目标是拦「渲染层 bug 引发的输入风暴」（量级是数百/分钟），而非给正常业务动作设卡。
   const now = Date.now();
-  // 按发送方（guest webContents）分桶计数（审查 #14）：跨标签页互不挤占额度。
+  // 按发送方（guest webContents）分桶计数：跨标签页互不挤占额度。
   const window60 = inputWindowFor(wc.id);
-  // 审查 H-14：`once('destroyed')` 只注册一次（原实现每条消息都注册 → 同一 webContents 线性累积
+  // `once('destroyed')` 只注册一次（原实现每条消息都注册 → 同一 webContents 线性累积
   // 监听器，长会话可达上万，触发 MaxListenersExceededWarning 与内存泄漏）。用 WeakSet 去重。
   if (!wc.isDestroyed() && !inputDestroyHooked.has(wc)) {
     inputDestroyHooked.add(wc);
@@ -3194,7 +3348,7 @@ ipcMain.on('jc:bridge-control', (_event, type) => {
   if (type === 'stop' && bridgeProcess) { try { bridgeProcess.kill(); } catch {} bridgeProcess = null; }
 });
 
-// ===== 本地桥令牌（C-2：随机生成 + 本机私有文件，不再随前端打包分发）=====
+// ===== 本地桥令牌（随机生成 + 本机私有文件，不再随前端打包分发）=====
 // 与 bridge/server.cjs 的 resolveBridgeToken 同口径：env 优先 → 运行时文件 → 生成并落盘。
 // 渲染层经本 IPC 取令牌后以请求头 X-Bossclaw-Token 调用本地桥，避免令牌出现在 URL/日志中。
 function bridgeTokenPath() {
@@ -3332,7 +3486,7 @@ app.whenReady().then(async () => {
     }
 
     // ===== 目标浏览器画像：UA + 请求头 + JS 层三处同源（唯一权威 = stealth.cjs）=====
-    // 画像来源 = 用户抓包得到的「真机浏览器 → www.zhipin.com」请求头样本（2026-10-03）。
+    // 画像来源 = 用户抓包得到的「真机浏览器 → www.zhipin.com」请求头样本。
     // 三处必须同源，否则会制造「JS 说一套、请求头说另一套」的新矛盾：
     //   ① setUserAgent              —— UA 字符串
     //   ② onBeforeSendHeaders       —— 请求头（服务端直接可见，JS 补丁够不到）
@@ -3403,6 +3557,14 @@ app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
   });
+
+  // 定时任务判据下沉主进程：15s 心跳与「错过补触发」都在主进程（窗口隐藏到托盘、渲染层
+  // 被节流都不影响）；到点只发 jc:schedule-fire，动作仍由渲染层执行并回执。
+  try {
+    scheduleTimer.startScheduleTimer(() => mainWindow, app.getPath('userData'));
+  } catch (e) {
+    console.error('[schedule] 调度器初始化失败：', e?.message || e);
+  }
 });
 
 
@@ -3486,7 +3648,7 @@ safeHandle('jc:cloak-stop', async () => {
 // 当前状态
 safeHandle('jc:cloak-status', async () => ({
   ready: cloakLauncher.ready,
-  starting: cloakLauncher.starting, // P26：透传 launcher 真实启动态，不再硬编码 false
+  starting: cloakLauncher.starting, // 透传 launcher 真实启动态，不再硬编码 false
   binary: cloakLauncher.binary,
   lastError: cloakLauncher.lastError,
 }));

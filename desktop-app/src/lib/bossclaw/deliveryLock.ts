@@ -5,7 +5,7 @@
 // 关键：认领与释放只在「真正发起投递」期间持有（浏览器/API 调用窗口），处理结果的收尾不需占锁。
 // 多平台适配：认领键带平台前缀，避免不同平台岗位 id 撞车。
 // 键构造统一收敛到 lockKey()（曾因 claim/release/isClaimed 三段各写一遍、个别调用点漏传平台，
-// 导致非 BOSS 岗位两个引擎使用不同键域而重复投递 —— 见审查 P2-01）。调用点应一律显式传平台。
+// 导致非 BOSS 岗位两个引擎使用不同键域而重复投递）。调用点应一律显式传平台。
 const inFlight = new Set<string>();
 
 function lockKey(id: string, platform?: string): string {

@@ -87,7 +87,7 @@ export function createAnalysisQueue(limit: number): AnalysisQueue {
       disposed = true;
       listeners.clear();
       // 排队中的任务必须**显式 reject**：原实现只置位并清监听，这些任务的 Promise 既不 resolve
-      // 也不 reject（永久悬挂）—— 调用方 `await` 会卡死，且与本方法的语义承诺不符（见审查 #84）。
+      // 也不 reject（永久悬挂）—— 调用方 `await` 会卡死，且与本方法的语义承诺不符。
       const queued = pending.splice(0, pending.length);
       for (const item of queued) item.reject(new Error('analysis queue disposed'));
     },

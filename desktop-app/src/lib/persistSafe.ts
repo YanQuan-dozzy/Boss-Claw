@@ -1,6 +1,6 @@
 // 安全持久化 storage（zustand persist 用）
 // ---------------------------------------------------------
-// 背景（P30）：网络卡顿/批量引擎高频写日志时，每个阶段都会 addChatLog/updatePending/…
+// 背景：网络卡顿/批量引擎高频写日志时，每个阶段都会 addChatLog/updatePending/…
 // 这些 set() 会让 zustand persist 对「整个 bossclaw-data」做一次同步 JSON.stringify +
 // localStorage.setItem（含 base64 图片简历 imageResumes、resumeText 16 万字符、双 500 条日志、
 // pending 大数组，单次可达数百 KB~数 MB）。高频触发时渲染进程主线程被大对象序列化反复阻塞，
@@ -236,7 +236,7 @@ function writeWithFallback(store: Storage, name: string, value: StorageValue<unk
     clearFailure(name);
     return true;
   } catch (err) {
-    // 第一次失败：按键的种类降级。P2-05 后日志已拆成独立小键（bossclaw-runtime-logs），
+    // 第一次失败：按键的种类降级。日志已拆成独立小键（bossclaw-runtime-logs），
     // 业务键不再含 chatLogs/logs（旧版残留字段也不应再被剥离重写——那只会造成「内存仍持日志、
     // 落盘为无日志副本」的反复降级抖动）。日志键若仍写不进（极端长文本/配额告急），
     // 直接丢弃整个键：日志为运行时产物，重启即重新累积，绝不让存储异常冒泡进业务代码。
@@ -287,11 +287,11 @@ export function createSafePersistStorage<S = unknown>(options: SafeStorageOption
     }
     if (pending.size === 0) return;
     const store = read();
-    // 审查 #28：**先判存储可用、再清 pending** —— 原顺序（先 clear 再判 store）在 localStorage
+    // **先判存储可用、再清 pending** —— 原顺序（先 clear 再判 store）在 localStorage
     // 不可用（隐私模式 / 存储被禁用 / 测试注入返回 null）时会把待写值直接从缓冲里抹掉：
     // 之后即便存储恢复可用，这些变更也再无机会落盘（静默丢写）。保留 pending 则可由下一次
     // set/flush 一并写出；缓冲体积受「每键保留最新值」约束，不会无限增长。
-    // 审查 #9：保留 pending 还不够 —— 若此后没有新的 set，这批变更会一直滞留到页面隐藏/关闭。
+    // 保留 pending 还不够 —— 若此后没有新的 set，这批变更会一直滞留到页面隐藏/关闭。
     // 这里补一次延迟重试（幂等：pending 为空时立即返回，不会空转）。
     if (!store) {
       if (!retryTimer) {

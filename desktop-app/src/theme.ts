@@ -7,7 +7,7 @@ export const BRAND_LIGHT = '#14B8A6'; // 亮青绿
 export const BRAND_DARK = '#0F766E'; // 深青绿
 
 // 投递专属扩展状态色
-// ⚠️ 单一色源（审查 #114）：TS 侧语义色**唯一权威**。
+// ⚠️ 单一色源：TS 侧语义色**唯一权威**。
 //    与 `index.css` 的 `--status-*` 变量必须逐值一致（`scripts/css-guard-regression.mjs` G7 交叉校验），
 //    页面/报表**禁止再写字面色值**，一律从此处引用。
 export const STATUS_COLORS = {

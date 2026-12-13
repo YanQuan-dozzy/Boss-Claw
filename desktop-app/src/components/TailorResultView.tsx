@@ -65,7 +65,7 @@ const VERDICT_META: Record<JdPointVerdict, { label: string; color: string; icon:
   missing: { label: '不具备', color: 'red', icon: <CloseCircleOutlined style={{ color: '#f5222d' }} /> },
 };
 /** 判定标签：statusVerified === false 才显示「待复核」（本次正文已改但复核未返回）；
- *  旧历史无该字段（undefined）沿用原有三档结论，避免存量记录整片变成待复核。 */
+ * 旧历史无该字段（undefined）沿用原有三档结论，避免存量记录整片变成待复核。*/
 const pointMeta = (p: TailorJdPoint) => p.statusVerified === false
   ? { label: '待复核', color: 'default', icon: <ExclamationCircleOutlined /> }
   : VERDICT_META[p.verdict];
@@ -140,7 +140,7 @@ export const TailorResultView: React.FC<TailorResultViewProps> = ({
     setCopiedKey(key);
     message.success(`已复制${label}`);
     // 复用单一 timer 并在卸载时清理：原实现每次复制都新排一个 2s 定时器、卸载不取消，
-    // 连续复制会叠加多个定时器，且组件卸载后仍会 setState（见审查 #95）。
+    // 连续复制会叠加多个定时器，且组件卸载后仍会 setState。
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     copyTimerRef.current = setTimeout(() => {
       setCopiedKey((prev) => (prev === key ? null : prev));

@@ -5,7 +5,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-// P4-09 → 审查 H-6：IPC 通道白名单（硬约束）。
+// →IPC 通道白名单（硬约束）。
 // 原实现只 `console.warn` 不拦截 → 渲染层一旦 XSS 就能用通用逃生口 invoke/send/on
 // 调用主进程**所有**已注册 handler、并订阅任意通道。现改为白名单：不在表内的通道直接抛错。
 // 表 = main.cjs / electron/*.cjs 中出现的全部 `jc:` 通道（含主进程主动 push 的事件通道）。
@@ -51,6 +51,8 @@ const ALLOWED_IPC_CHANNELS = new Set([
   'jc:window-close', 'jc:window-focus-changed', 'jc:window-is-maximized', 'jc:window-maximize',
   'jc:window-maximized-changed', 'jc:window-minimize',
   'jc:notify', 'jc:notify-action', 'jc:tray-prefs-set',
+  // 定时任务（判据在主进程）：同步任务快照 / 主进程派发到点事件 / 渲染层回执
+  'jc:schedule-sync', 'jc:schedule-fired', 'jc:schedule-fire',
 ]);
 
 const assertIpcChannel = (method, channel) => {
@@ -73,7 +75,7 @@ const api = {
   // 应用信息（名称、版本号）— 标题栏使用
   getAppInfo: () => ipcRenderer.invoke('jc:app-info'),
 
-  // 岗位队列存储模式（issue #10 / docs/存储迁移方案.md §5 回滚开关）：
+  // 岗位队列存储模式（issue #10 / 回滚开关）：
   // 默认 'file'（<userData>/queue/queue-store.json）；设 BOSSCLAW_QUEUE_STORE=localstorage
   // 启动时退回旧路径（队列仍写在 bossclaw-data 里），用于发布后观察期出问题时的现场回滚。
   // 渲染层在模块初始化时同步读取，因此不能走 IPC（异步拿不到首帧前的值）。
@@ -93,6 +95,16 @@ const api = {
     const listener = (_event, action) => callback(action || {});
     ipcRenderer.on('jc:notify-action', listener);
     return () => ipcRenderer.removeListener('jc:notify-action', listener);
+  },
+
+  // 定时任务（判据在主进程）：同步任务快照、订阅到点事件、执行完回执。
+  // 快照只带判据字段（id / enabled / time / daysOfWeek），动作参数仍留在渲染层。
+  scheduleSync: (entries) => ipcRenderer.send('jc:schedule-sync', entries || []),
+  scheduleFired: (payload) => ipcRenderer.send('jc:schedule-fired', payload || {}),
+  onScheduleFire: (callback) => {
+    const listener = (_event, payload) => callback(payload || {});
+    ipcRenderer.on('jc:schedule-fire', listener);
+    return () => ipcRenderer.removeListener('jc:schedule-fire', listener);
   },
 
   // 窗口置顶（标题栏图钉按钮）：查询状态 / 设置 / 订阅变化
@@ -122,7 +134,7 @@ const api = {
   // 清除指定平台在 persist:bossclaw 会话中的登录 cookie（设置页「退出登录」用）
   bossLogout: (platform) => ipcRenderer.invoke('jc:boss-logout', platform),
 
-  // 本地桥（OpenClaw）访问令牌：随机生成、存于 ~/.bossclaw/bridge-token（C-2，不再随 bundle 分发）
+  // 本地桥（OpenClaw）访问令牌：随机生成、存于 ~/.bossclaw/bridge-token（不随 bundle 分发）
   bridgeToken: () => ipcRenderer.invoke('jc:bridge-token'),
 
   // 内置浏览器 webview 预加载脚本绝对路径（由 BrowserView 组件读取后设置到 <webview>）
@@ -132,7 +144,7 @@ const api = {
   // CORS 无关的 URL 抓取（主进程转发，供获取 BOSS 公开接口如城市编码表）
   fetchUrl: (url) => ipcRenderer.invoke('jc:fetch-url', url),
 
-  // LLM 主进程代理（P05）：渲染层经此转发 OpenAI 兼容请求，规避渲染层 CORS，超时/错误到主进程统一处理
+  // LLM 主进程代理：渲染层经此转发 OpenAI 兼容请求，规避渲染层 CORS，超时/错误到主进程统一处理
   llmProxy: (url, payload, apiKey, timeoutMs) => ipcRenderer.invoke('jc:llm-proxy', url, payload, apiKey, timeoutMs),
 
   // 网关模型能力探测（/v1/models）：设置页「大模型接入」动态判定上下文/思考等级/模态能力
@@ -189,11 +201,11 @@ const api = {
   },
   mockInterviewTtsPreview: (opts) => ipcRenderer.invoke('jc:mock-interview-tts-preview', opts),
   mockInterviewTtsClearCache: () => ipcRenderer.invoke('jc:mock-interview-tts-clear-cache'),
-  // 语音识别（P4）：渲染层传 16k Float32 PCM + 能量 VAD 分段
+  // 语音识别：渲染层传 16k Float32 PCM + 能量 VAD 分段
   mockInterviewAsr: (opts) => ipcRenderer.invoke('jc:mock-interview-asr', opts),
   mockInterviewAsrWarmup: () => ipcRenderer.invoke('jc:mock-interview-asr-warmup'),
 
-  // ===== 模拟面试 · 克隆音色（P4-B）=====
+  // ===== 模拟面试 · 克隆音色 =====
   mockInterviewVoiceList: () => ipcRenderer.invoke('jc:mock-interview-voice-list'),
   mockInterviewVoiceCreate: (payload) => ipcRenderer.invoke('jc:mock-interview-voice-create', payload),
   mockInterviewVoicePackPick: () => ipcRenderer.invoke('jc:mock-interview-voice-pack-pick'),
@@ -222,9 +234,9 @@ const api = {
   backupRead: () => ipcRenderer.invoke('jc:backup-read'),
   backupDelete: () => ipcRenderer.invoke('jc:backup-delete'),
 
-  // ===== 岗位队列文件仓储（issue #10 / 存储迁移 P3）=====
+  // ===== 岗位队列文件仓储（issue #10 / 存储迁移）=====
   // load/save 走主进程 <userData>/queue/；save 交「已序列化字符串 + 单调 seq」，
-  // savePatch 只交通常变化条目（P3 per-item 写入）。
+  // savePatch 只交通常变化条目（per-item 写入）。
   queueLoad: () => ipcRenderer.invoke('jc:queue-load'),
   queueSave: (text, seq, opts) => ipcRenderer.invoke('jc:queue-save', text, seq, opts),
   queueSavePatch: (text, seq) => ipcRenderer.invoke('jc:queue-save-patch', text, seq),
@@ -275,7 +287,9 @@ const api = {
 
   // ===== Camoufox 隐身引擎（可选，Python 桥）=====
   // 状态检测（探测 python + camoufox 包 + 桥运行态）；ready=true 表示可搜索/发送
-  camoufoxStatus: () => ipcRenderer.invoke('jc:camoufox-status'),
+  // platform（boss/liepin/zhaopin/job51）必须透传给主进程：/status 按平台返回各自登录态，
+  // 不透传会让猎聘/智联/前程无忧的登录卡都显示 BOSS 的状态。无参时主进程按 boss 兜底。
+  camoufoxStatus: (platform) => ipcRenderer.invoke('jc:camoufox-status', platform),
   // 调用 Camoufox 桥：action ∈ search/send/login/logout/clear，payload 透传
   camoufoxCall: (action, payload) => ipcRenderer.invoke('jc:camoufox-call', action, payload),
   // 停止 Camoufox 桥（设置页用）
@@ -323,7 +337,7 @@ const api = {
   },
 
   // 通用 IPC 调用（桥接 / LLM 代理等后续阶段使用）
-  // @deprecated 仅桥接层遗留使用（P4-09），新代码请用具名方法（上方各具名通道均以 jc: 前缀规范命名）
+  // @deprecated 仅桥接层遗留使用，新代码请用具名方法（上方各具名通道均以 jc: 前缀规范命名）
   invoke: (channel, ...args) => {
     assertIpcChannel('invoke', channel);
     return ipcRenderer.invoke(channel, ...args);

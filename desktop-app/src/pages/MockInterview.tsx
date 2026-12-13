@@ -1,4 +1,4 @@
-// 模拟面试页（P1 文字骨架）
+// 模拟面试页（文字骨架）
 //
 // 页面结构 = 三栏：
 //   ① 全局模块切换栏 —— App.tsx 的 <Sidebar/>（不归本页管）
@@ -490,7 +490,7 @@ export default function MockInterview({ isVisible = false }: { isVisible?: boole
     await submitAnswer(text, Date.now() - startRef.current, metrics);
   };
 
-  // ===== 语音作答（P4）=====
+  // ===== 语音作答 =====
   const stopRecTimer = () => {
     if (recTimerRef.current) window.clearInterval(recTimerRef.current);
     recTimerRef.current = 0;

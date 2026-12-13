@@ -1,6 +1,6 @@
 // material-path-regression.mjs —— 补充材料「按路径读取」防护回归
 //
-// 背景（2026-10-11 代码审查 H-6 / M-3）：
+// 背景：
 //   报告原建议 `jc:material-read` 只允许 `materialPick` 选过的路径。实测该口径有 UX 回归——
 //   用户历史素材只记在渲染层 localStorage（experienceMaterials），主进程无从知晓 → 升级后必须逐个重选。
 //   最终采用「不做路径预授权 + 敏感文件名/目录黑名单 + 扩展名白名单 + 20MB 上限」。
@@ -20,7 +20,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const MAIN = join(root, 'electron', 'main.cjs');
 const src = readFileSync(MAIN, 'utf8');
 
-const START = '// 素材扩展名白名单（P4-10';
+const START = '// 素材扩展名白名单';
 const END = "safeHandle('jc:material-pick'";
 const start = src.indexOf(START);
 const end = src.indexOf(END);

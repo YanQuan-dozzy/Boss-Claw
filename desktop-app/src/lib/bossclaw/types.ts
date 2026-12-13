@@ -4,12 +4,18 @@
 // 岗位适配档位（类型定义在 fitLevel.ts，与档位→分数/决策的映射放在一起，便于离线回归测试）。
 // 这里只做 type-only 引用，编译期擦除，不构成运行时循环依赖。
 import type { FitLevel } from './fitLevel';
+// 面试日程（时间/方式/地点/提醒标记）：语义与判定在 interviewSchedule.ts，这里只做 type-only 引用
+import type { InterviewPlan } from './interviewSchedule';
 // 活跃时段 / 批次休息配置（实现与默认值在 activityWindow.ts —— 纯函数模块，无运行时循环依赖）
 import type { ActiveHoursConfig, BatchRestConfig } from './activityWindow';
-// 企业工商字段（P1-5 A 层：解析与风险提示在 companyProfile.ts，同样是纯函数模块，type-only 引用）
+// 企业工商字段（A 层：解析与风险提示在 companyProfile.ts，同样是纯函数模块，type-only 引用）
 import type { CompanyBizProfile } from './companyProfile';
 // 企业背调 B/C 层（负面信号 + AI 评级）的类型与纯函数在 companyDueDiligence.ts，type-only 引用
 import type { DueDiligenceState } from './companyDueDiligence';
+// 「待核实」原因分类（纯函数模块，type-only 引用，不产生运行时循环依赖）
+import type { ReviewReason } from './reviewReason';
+// 投递失败诊断片段（同上，纯函数模块）
+import type { DiagnosticStep } from './diagnostics';
 
 export type ExecutionMode = 'review' | 'auto';
 
@@ -128,6 +134,18 @@ export interface AppConfig {
    * 同一会话 10 分钟内只提醒一次（连发多条不刷屏），HR 明确拒绝绕过聚合且文案不同。
    */
   hrReplyNotify?: boolean;
+  /**
+   * HR 回复自动跟聊总开关：false = 只自动发初次招呼语，
+   * HR 已有消息的会话不再进入 AI 跟聊生成（跟聊监听也拒绝启动），回复由用户手动处理。
+   * 默认 true 保持既有行为。
+   */
+  hrAutoReply?: boolean;
+  /**
+   * 免打扰时段（默认关闭）：时段内**普通**通知只累积不弹，时段结束后合并成一条摘要。
+   * 风控暂停 / 首次投递验收这类「必须现在处理」的通知不受限制（见 notify.ts::notifySystem 的 urgent）。
+   * 用 `HH:mm` 字符串而不是小时数字：跨零点（22:00–08:00）要能表达成同一段。
+   */
+  quietHours?: { enabled: boolean; start: string; end: string };
   betweenJobsSeconds: number;
   /**
    * 活跃时段（模拟真人作息）：时段外**自动暂停投递**。
@@ -162,13 +180,13 @@ export interface AppConfig {
   /** 是否排除猎头岗位（对齐 AI-BossJob 的 excludeHeadhunters） */
   excludeHeadhunters: boolean;
   /**
-   * 是否排除「疑似外包 / 驻场」岗位（P2-2，确定性规则，默认关闭）。
+   * 是否排除「疑似外包 / 驻场」岗位（确定性规则，默认关闭）。
    * 判定口径见 jobNatureFilter.ts：标题 / 公司名里的关键字为强信号，JD 正文只认短语级信号，
    * 「非外包 / 无需驻场」等否定表述一律不触发。
    */
   excludeOutsourcing?: boolean;
   /**
-   * 工作制度筛选（P2-2）：`any` 不限 / `exclude_single` 排除单休 / `only_double` 只看双休。
+   * 工作制度筛选：`any` 不限 / `exclude_single` 排除单休 / `only_double` 只看双休。
    * **未写明工作制度的岗位一律放行**（未说明 ≠ 单休），判定复用 workSchedule.ts。
    */
   restFilter?: 'any' | 'exclude_single' | 'only_double';
@@ -214,6 +232,14 @@ export interface AppConfig {
   autoCooldownMinutes: number;
   /** 冷却锁截止时间戳（毫秒）；> now 表示处于冷却期，自动辅助不可启动 */
   pausedUntil: number;
+  /**
+   * AI 跟聊（会话监听）的收口开关。
+   * `replyUnmatched=false`（默认）：只回复能匹配到「已投递岗位」的会话，陌生会话一律不回；
+   * 置 true 才放行未匹配会话。黑产/广告话术（贷款、刷单、日结群等）无论是否匹配都不回。
+   */
+  chatWatch?: {
+    replyUnmatched?: boolean;
+  };
   /** 内置浏览器：是否自动关闭闲置（未被激活/导航）超过阈值的后台标签页 */
   autoCloseIdleTabs: boolean;
   /** 内置浏览器闲置标签自动关闭的阈值（分钟），仅当 autoCloseIdleTabs 为 true 时生效 */
@@ -264,6 +290,8 @@ export interface AppConfig {
     pages: number;
     /** 隐身搜索/发送时是否强制走 Camoufox（true）或仅在 webview 失败时兜底（false） */
     prefer: boolean;
+    /** 隐身窗口工作方式：background=启动即最小化不抢前台（默认，任务栏可点开）；visible=保持前台可见（旧行为）。login/view 恒可见不受影响 */
+    backgroundMode?: 'background' | 'visible';
   };
   model: {
     provider: ModelProvider;
@@ -505,7 +533,7 @@ export interface JobMeta {
   /** 招聘方职位（BOSS 官方接口 bossTitle） */
   recruiterTitle?: string;
   /**
-   * 企业工商信息（P1-5 A 层，来自招聘平台公司主页自身字段，见 companyProfile.ts）。
+   * 企业工商信息（A 层，来自招聘平台公司主页自身字段，见 companyProfile.ts）。
    * 只做展示与确定性提示：**不参与投递判定**（不改 status、不影响排序、不自动跳过）。
    * 缺失 = 从未采集过；非空但字段缺项时用 `missing` 明确「没采到」，不要当成「企业没有」。
    */
@@ -531,7 +559,7 @@ export type PendingStatus =
   | 'ignored';
 
 /**
- * 求职流程进展（P1-6）。**与 PendingStatus 正交**：
+ * 求职流程进展。**与 PendingStatus 正交**：
  * status 描述「投递到哪一步」，progressStage 描述「HR 那边到哪一步」。
  * 刻意不扩 PendingStatus 枚举 —— 全仓 40+ 处按 status 分支渲染 / 统计，加值会静默架空它们。
  */
@@ -543,7 +571,7 @@ export type ProgressStage =
   | 'rejected_by_hr';
 
 /**
- * 结果回收事件（P0-2）。**追加式时间线**：只增不改，用于「什么时候发生了哪一步」，
+ * 结果回收事件。**追加式时间线**：只增不改，用于「什么时候发生了哪一步」，
  * 与 `progressStage`（当前阶段，可被人工改写）并存 —— 后者是快照，前者是流水。
  */
 export interface OutcomeEvent {
@@ -564,7 +592,7 @@ export interface OutcomeState {
 }
 
 /**
- * 个人故事库（P1-5，见 storyBank.ts）。
+ * 个人故事库（见 storyBank.ts）。
  * 每条素材都必须挂 `source.excerpt`（逐字来自简历原文），
  * 摘录对不上即视为「来源已失效」—— 只标记，绝不静默删除，也绝不允许凭空生成。
  */
@@ -610,7 +638,7 @@ export interface OfferWeights {
 }
 
 /**
- * 一份 offer（P2-1，见 offerCompare.ts）。
+ * 一份 offer（见 offerCompare.ts）。
  * 金额单位统一为 **K**（千元）：「月 base K」「年终奖月数」「股权年折算 K」「签字费 K」。
  * `claim` / `written` 只存**原文 + 用户填的数字**，不存任何解析结果 —— 差异必须能引用原文。
  */
@@ -644,7 +672,7 @@ export interface OfferEntry {
 }
 
 /**
- * 投后跟进状态（P1-2，见 followup.ts）。
+ * 投后跟进状态（见 followup.ts）。
  * 只记「用户做过什么」与「生成过什么草稿」，不记节奏本身 —— 节奏由 sentAt / lastDoneAt 现算，
  * 避免把「今天算第几天」这种会把数据变脏的信息写进持久化。
  */
@@ -681,7 +709,7 @@ export interface PendingItem {
   /** AI 跟聊：HR 明确拒绝的时间戳（>0 时该会话停止继续跟聊） */
   hrRejectedAt?: number;
   /**
-   * 求职流程进展（P1-6）：只做流程跟踪，**不改 status、不进投递队列、不影响排序与过滤**。
+   * 求职流程进展：只做流程跟踪，**不改 status、不进投递队列、不影响排序与过滤**。
    * 写入点：AI 跟聊识别到面试邀约 → interview_scheduled；HR 明确拒绝 → rejected_by_hr；
    * 其余（已回复 / 已面试 / 已获 Offer）由用户手动标记。缺失 = 未标记（统计归「未标记」）。
    */
@@ -689,7 +717,7 @@ export interface PendingItem {
   /** 求职流程进展最后一次更新时间（仅展示；手动清除时一并清空） */
   progressUpdatedAt?: number;
   /**
-   * 结果时间线（P0-2）：`progressStage` 的**追加式流水**，记录每一步的发生时间与来源。
+   * 结果时间线：`progressStage` 的**追加式流水**，记录每一步的发生时间与来源。
    * 只增不改（同一阶段重复命中不重复追加），用于归因分析与「这一步是什么时候发生的」。
    * 缺失 = 旧数据；读取一律走 outcome.ts 的 `outcomeTimeline()`（可与 progressStage 合成单事件）。
    */
@@ -697,7 +725,7 @@ export interface PendingItem {
   /** 已打开沟通窗口时间戳（工作台「点击立即沟通」后、尚未发送文字） */
   openedAt?: number;
   /**
-   * 探活判定为「已关闭」的时间戳（P0-1，见 liveness.ts）。
+   * 探活判定为「已关闭」的时间戳（见 liveness.ts）。
    * 与 status 的关系：判死即 `skipped`（不是 `failed`，不消耗配额/Token，可人工重置）。
    * **不要**用 `status==='skipped'` 反推已关闭 —— 外部网申、已沟通过也会 skipped。
    */
@@ -705,7 +733,7 @@ export interface PendingItem {
   /** 探活判定理由（如「页面提示「该职位已关闭」」），UI 与日志共用 */
   closedReason?: string;
   /**
-   * 投后跟进（P1-2）：只记用户动作与草稿。**本字段不驱动任何自动发送** ——
+   * 投后跟进：只记用户动作与草稿。**本字段不驱动任何自动发送** ——
    * 追问必须由用户自己确认后发出（项目红线：不替用户决定）。
    */
   followup?: FollowupState;
@@ -713,6 +741,33 @@ export interface PendingItem {
   riskBlocked?: boolean;
   /** 发送后未能确认「本次新增己方气泡」：证据不足，保留页面/标签交人工核对（不自动重发） */
   needsReview?: boolean;
+  /**
+   * 用户星标（只影响本地展示与「只看星标」筛选）。
+   * 不参与排序权重、不参与 AI 判定、不进统计 —— 它是用户自己的记号，不是质量评分。
+   */
+  starred?: boolean;
+  /**
+   * 面试日程（本地时间戳 + 方式 + 地点 + 提醒去重标记）。
+   * 与「进展阶段」正交：阶段说明走到哪一步，日程说明下一场面试在哪一刻。
+   */
+  interview?: InterviewPlan;
+  /**
+   * needsReview 的**原因分类**（见 lib/bossclaw/reviewReason.ts）。
+   * 写库那一刻按失败文案归类，卡片据此显示不同的人话与处置建议 ——
+   * 「未清空编辑框」多半没发出去，可以重发；「历史已有相同内容」多半已经发过，不要重发。
+   */
+  reviewReason?: ReviewReason;
+  /**
+   * 投递阶段流水（失败诊断用）：每步的阶段、开始时间、耗时、是否正常完成。
+   * 只记阶段与耗时，**不存页面快照 / 正文 / 招呼语**；失败卡据此渲染「卡在哪一步」并可一键复制。
+   * 见 lib/bossclaw/diagnostics.ts（旧任务没有该字段时按「无阶段记录」展示）。
+   */
+  diagnostics?: DiagnosticStep[];
+  /**
+   * 用户备注（≤200 字，只存本地）。可参与搜索匹配，但**绝不喂给模型**，
+   * 也不进统计/导出报表，避免隐私外泄与被模型当成事实引用。
+   */
+  userNote?: string;
 }
 
 /** 达标岗位导出记录：从工作台队列收集评分≥最低分的岗位，按「日期 → 该日已导出的达标岗位」持久化。

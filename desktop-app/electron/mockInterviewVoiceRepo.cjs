@@ -1,4 +1,4 @@
-// electron/mockInterviewVoiceRepo.cjs —— 自定义音色存储（克隆 P4-B / 导入 P2）
+// electron/mockInterviewVoiceRepo.cjs —— 自定义音色存储（克隆 / 导入）
 //
 // 目录：<userData>/speech/voices/<voiceId>/
 //   克隆（kind=cloned）      manifest.json + ref.wav（3–10s 参考音频）

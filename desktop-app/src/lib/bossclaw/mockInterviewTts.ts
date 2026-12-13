@@ -4,7 +4,7 @@
 //   · 合成与缓存都在主进程（WAV 命中缓存直接返回 base64），这里只负责把音频播出来；
 //   · 追问走流式：主进程每合成完一个内部段落就推一段，首块到了就开播（实测 1.7s vs 整段 13.8s）；
 //   · 单实例播放器：新的朗读会先停掉上一句，并取消还在合成的流（只停播不听，后台会白烧 CPU）；
-//   · 朗读与录音硬互斥（P4 接入录音时，开始录音必须先 stopSpeaking）；
+//   · 朗读与录音硬互斥（接入录音时，开始录音必须先 stopSpeaking）；
 //   · 朗读前做文本规范化（屏幕文本 → 朗读文本），否则会念出 Markdown 符号与圈号。
 import { electronApi } from '@/lib/electronApi';
 import { AudioChunkScheduler, base64ToFloat32 } from './mockInterviewAudio';
@@ -348,7 +348,7 @@ export async function previewVoice(voiceId: string, speed = 1, online = false): 
   return playResult(r);
 }
 
-// ===== 克隆音色（P4-B）=====
+// ===== 克隆音色 =====
 
 /** 全部自定义音色（克隆 + 导入）；UI 按 kind 过滤 */
 export async function listCustomVoices(): Promise<{ ok: boolean; voices: CustomVoice[]; error?: string }> {
@@ -361,7 +361,7 @@ export async function listClonedVoices(): Promise<{ ok: boolean; voices: ClonedV
   return { ...r, voices: (r.voices || []).filter((v): v is ClonedVoice => v.kind === 'cloned') };
 }
 
-// ===== 导入音色包（P2）=====
+// ===== 导入音色包 =====
 
 export async function pickVoicePack(): Promise<{
   ok: boolean;

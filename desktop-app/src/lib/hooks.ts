@@ -39,14 +39,14 @@ export function useInterval(fn: () => void | Promise<void>, delayMs: number | nu
   useEffect(() => {
     if (delayMs == null || delayMs <= 0) return undefined;
     let cancelled = false;
-    // P30：in-flight 守卫——上一轮回调尚未结束（如网络慢导致心跳请求挂起）时跳过本轮，
+    // in-flight 守卫——上一轮回调尚未结束（如网络慢导致心跳请求挂起）时跳过本轮，
     // 避免慢网络下心跳逐次重叠堆积（请求积压 → 卡顿/内存增长）。
     let busy = false;
     let watchdog: ReturnType<typeof setTimeout> | null = null;
     const run = () => {
       if (cancelled || busy) return;
       busy = true;
-      // 审查 #31：**必须**有看门狗。原实现只在 `finally` 里解锁 busy，只要有一次回调永不 settle
+      // **必须**有看门狗。原实现只在 `finally` 里解锁 busy，只要有一次回调永不 settle
       // （IPC 无响应、Promise 被吞、await 了一个不会 resolve 的握手），busy 就永久为真 →
       // 该轮询**永久停摆且无任何日志**（表现：心跳/登录态/桥状态再也不刷新）。
       // 看门狗按「3×间隔、下限 10s」超时解锁，并留一条 warn 便于定位。
@@ -178,7 +178,7 @@ export function useDebouncedCallback<T extends (...args: any[]) => any>(fn: T, d
 }
 
 /**
- * 长列表窗口化（P2-4）：首屏只渲染 `initial` 条，滚到底部哨兵处自动追加 `step` 条。
+ * 长列表窗口化：首屏只渲染 `initial` 条，滚到底部哨兵处自动追加 `step` 条。
  *
  * @param total    列表总条数
  * @param resetKey 筛选 / 排序 / 展开态等「应该回到第一屏」的键；变化即重置窗口

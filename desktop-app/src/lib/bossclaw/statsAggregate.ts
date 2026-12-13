@@ -37,7 +37,7 @@ import { effectiveDailyCap } from './safety';
 import { selectedDirectionItems } from './directions';
 import { fitLevelFromScore, type FitLevel } from './fitLevel';
 import { normalizeProgressStage } from './progressStage';
-// P0-2：结果归因统一走 outcome 时间线（旧数据由 outcomeTimeline 用 progressStage 合成单事件）
+// 结果归因统一走 outcome 时间线（旧数据由 outcomeTimeline 用 progressStage 合成单事件）
 import { outcomeSummary } from './outcome';
 import { STATUS_COLORS } from '../../theme';
 
@@ -162,7 +162,7 @@ export interface CrossRow {
 }
 
 /**
- * 投递归因行（P0-2）：一条「分组 → 结果」的转化统计。
+ * 投递归因行：一条「分组 → 结果」的转化统计。
  *
  * 分子分母口径：
  *  - 分母 `sent` 只统计 `status === 'sent'`（**已投递成功**）的岗位 —— 没投出去的不进归因，
@@ -196,7 +196,7 @@ export interface AttributionBlock {
 
 /**
  * 归因的最小样本量。20 不是统计学术语，而是**产品口径**：低于 20 条的任何比例都只是噪音，
- * 用它去改评分提示词只会过拟合。P1-1 的评分校准也用同一个阈值，别各写一份。
+ * 用它去改评分提示词只会过拟合。评分校准也用同一个阈值，别各写一份。
  */
 export const ATTRIBUTION_MIN_SAMPLE = 20;
 
@@ -252,7 +252,7 @@ export interface StatsSnapshot {
    * 投递漏斗（转化看板）：采集 → 投递 → 打开沟通窗 → 收到回复 → 面试。
    * - discovered：范围内岗位数（已入队视角的采集量）
    * - sent / opened / replied：同上的状态与 replySentAt 派生；**replied ⊆ sent**（回复条目 status 仍为 sent）
-   * - interviewCount：progressStage 为已约面 / 已面试 / 已获 Offer 的岗位数（P1-6 起有真实来源）
+   * - interviewCount：progressStage 为已约面 / 已面试 / 已获 Offer 的岗位数（起有真实来源）
    * - replyRate：replied / sent（最核心的转化指标，分母 0 时为 null）
    * - openRate：opened / sent
    */
@@ -267,7 +267,7 @@ export interface StatsSnapshot {
   };
 
   /**
-   * 求职流程进展分布（P1-6）：与 status 正交，分母为范围内岗位总数；
+   * 求职流程进展分布：与 status 正交，分母为范围内岗位总数；
    * 缺失 / 非法值（含旧数据）统一归入 `unknown`，不报错。
    */
   progressStages: {
@@ -279,7 +279,7 @@ export interface StatsSnapshot {
   };
 
   /**
-   * 投递归因（P0-2）：把「结果」按适配档位 / 平台切开，回答「哪一档真的更容易收到回复」。
+   * 投递归因：把「结果」按适配档位 / 平台切开，回答「哪一档真的更容易收到回复」。
    * 分母是已投递岗位；样本 < minSample 的分组不得据此下结论（UI 会显式标注）。
    */
   attribution: AttributionBlock;
@@ -562,7 +562,7 @@ export function buildStatsSnapshot(input: BuildStatsInput): StatsSnapshot {
   const cityMap = new Map<string, number>();
   const platformAcc = new Map<string, CrossAcc>();
   const directionAcc = new Map<string, CrossAcc>();
-  // P0-2 归因累加器：只收已投递（sent）样本，避免待确认岗位把回复率稀释成噪音
+  // 归因累加器：只收已投递（sent）样本，避免待确认岗位把回复率稀释成噪音
   const fitAttrAcc = new Map<string, AttrAcc>();
   const platformAttrAcc = new Map<string, AttrAcc>();
   const trendAdded = new Array<number>(buckets.length).fill(0);
@@ -574,7 +574,7 @@ export function buildStatsSnapshot(input: BuildStatsInput): StatsSnapshot {
   let analyzed = 0;
   // 漏斗末环「已回复」计数：见下方 PendingItem.replySentAt 判定处。
   let replied = 0;
-  // 漏斗「面试」与进展分布（P1-6）：progressStage 是唯一来源，旧数据无该字段归入 unknown。
+  // 漏斗「面试」与进展分布：progressStage 是唯一来源，旧数据无该字段归入 unknown。
   let interviews = 0;
   let progressMarked = 0;
   const progressCounts: Record<ProgressStage, number> = {
@@ -639,7 +639,7 @@ export function buildStatsSnapshot(input: BuildStatsInput): StatsSnapshot {
     // 该条 status 仍为 'sent'，故 replied ⊆ sent，天然构成漏斗而不重复计数。
     if (p.replySentAt) replied += 1;
 
-    // 求职进展（P1-6）：缺失 / 脏数据不报错，统一按「未标记」处理。
+    // 求职进展：缺失 / 脏数据不报错，统一按「未标记」处理。
     const stage = normalizeProgressStage(p.progressStage);
     if (stage) {
       progressCounts[stage] += 1;
@@ -730,7 +730,7 @@ export function buildStatsSnapshot(input: BuildStatsInput): StatsSnapshot {
     if (score !== null && score >= 0) { dirAcc.scoreSum += score; dirAcc.analyzed += 1; }
     directionAcc.set(dirKey, dirAcc);
 
-    // ---- P0-2 投递归因：只统计真正投出去（status=sent）的岗位 ----
+    // ---- 投递归因：只统计真正投出去（status=sent）的岗位 ----
     // 结果一律从 outcome 时间线读（旧数据由 outcomeSummary → outcomeTimeline 用 progressStage 兜底），
     // 不在这里另算一套「有没有回复」的判定 —— 那会和统计页其它口径分叉。
     if (p.status === 'sent') {
@@ -830,7 +830,7 @@ export function buildStatsSnapshot(input: BuildStatsInput): StatsSnapshot {
       sent: counts.sent,
       opened: counts.opened,
       replied,
-      // P1-6：来自 progressStage（已约面 / 已面试 / 已获 Offer）。旧数据无该字段时为 0，
+      // 来自 progressStage（已约面 / 已面试 / 已获 Offer）。旧数据无该字段时为 0，
       // 属「暂无记录」而非「没有面试」—— 页面提示已注明来源。
       interviewCount: interviews,
       replyRate: rate(replied, counts.sent),
@@ -895,6 +895,20 @@ function buildNotes(range: StatsRangeMeta, gran: TrendGranularity): string[] {
 }
 
 /* ============================ 展示辅助（页面/PDF 共用） ============================ */
+
+/**
+ * 投递成功率（百分比）：成功 / (成功 + 失败)。
+ * - **累计**口径：分子分母都取自同一份累计计数（Stats.sent / Stats.failed），量纲一致，恒 ≤100%。
+ * - 分母**不含** skipped：已关闭岗位、外部网申、人工忽略都不是「投递失败」，算进去会把成功率压低。
+ * - 一次都没投过（分母 0）→ 0，不返回 NaN。
+ * 首页指标卡用它；不要在页面里再写一遍 `sent / pending.length` 那种「一天的事件 ÷ 整条队列」——
+ * 那样能算出 >100%，与用户理解的「成功率」也不是一回事。
+ */
+export function deliverySuccessRate(sent: number, failed: number): number {
+  const s = Math.max(0, Number(sent) || 0);
+  const f = Math.max(0, Number(failed) || 0);
+  return pct(s, s + f);
+}
 
 export function pct(value: number, denominator: number): number {
   if (denominator <= 0) return 0;

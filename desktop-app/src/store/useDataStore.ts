@@ -21,7 +21,7 @@ import { cleanCompanyName } from '@/lib/bossclaw/jobDisplay';
 
 /** 达标岗位本地缓存上限：最多保留最近 N 天（按日期分组）的达标岗位数据，超出自动清理更早几天的数据，
  *  防止 localStorage 体积无限膨胀（写盘体积直接决定每次 persist 的主线程序列化开销）。
- *  口径修正（2026-10-27）：localStorage 的真实上限是 52,428,800 码元（≈50 Mi，见 lib/storage.ts 实测），
+ * 口径修正：localStorage 的真实上限是 52,428,800 码元（≈50 Mi，见 lib/storage.ts 实测），
  *  不是历史文档里的 5 MB；按每天约 460 条估算，7 天（≈3200 条）只占约 0.6%，7 天并非配额压力点。 */
 const MAX_QUALIFIED_CACHE_DAYS = 7;
 
@@ -66,12 +66,12 @@ interface DataState {
   /** AI 生成的求职打招呼语（持久化）：定制简历「存入打招呼语」写入，工作台岗位沟通可选用（无招呼语时兜底） */
   greetings: string[];
   /**
-   * 个人故事库（P1-5，持久化）：沉淀 STAR 素材。
+   * 个人故事库（持久化）：沉淀 STAR 素材。
    * 每条都挂 `source.excerpt`（逐字来自简历），**不参与任何投递判定**，只是素材池。
    */
   storyBank: StoryEntry[];
   /**
-   * Offer 对比（P2-1，持久化）：用户手工录入的多份 offer。
+   * Offer 对比（持久化）：用户手工录入的多份 offer。
    * 与求职进展（progressStage）无关，不参与任何投递 / 排序判定。
    */
   offers: OfferEntry[];
@@ -88,6 +88,12 @@ interface DataState {
   stats: Stats;
   /** 达标岗位导出记录（持久化）：按「日期 → 该日已导出的达标岗位」累积，用于当天内去重 */
   qualifiedExports: Record<string, QualifiedJobExport[]>;
+  /**
+   * 最近删除缓冲（可撤销）：一次「清理 / 批量删除」把被删条目连同样式完整存下来，
+   * 用户点「撤销」即原样回到队列。只保留最近 50 条 / 7 天，随队列一起持久化 ——
+   * 重启后仍能撤销，这是「删了才发现删错」的唯一兜底。
+   */
+  recentlyDeleted: { at: number; item: PendingItem }[];
 
   setResumeText: (text: string, fileName?: string) => void;
   /** 追加一条经历补充材料（只记文件路径，正文每次调用现读） */
@@ -116,6 +122,12 @@ interface DataState {
   removePending: (id: string) => void;
   /** 批量删除岗位记录（如清理「已投递」堆积）：按 id 移除，未命中的 id 自动忽略 */
   removePendingMany: (ids: string[]) => void;
+  /** 软删除（可撤销）：先放进 recentlyDeleted 再从队列移除；返回实际移动的条数 */
+  softRemovePendingMany: (ids: string[]) => number;
+  /** 撤销最近的软删除（默认全量恢复；传 ids 只恢复指定条目） */
+  restoreRecentlyDeleted: (ids?: string[]) => number;
+  /** 丢弃撤销缓冲（用户明确不再需要 / 超期清理） */
+  purgeRecentlyDeleted: () => void;
 
   upsertTaskRun: (run: TaskRun) => void;
   updateTaskRun: (id: string, patch: Partial<TaskRun>) => void;
@@ -128,7 +140,7 @@ interface DataState {
   recomputeStats: () => void;
   resetDailyStats: () => void;
   /**
-   * 启动水合：把主进程数据文件里读回的 pending / qualifiedExports / 简历灌入 store（issue #10 / P3）。
+   * 启动水合：把主进程数据文件里读回的 pending / qualifiedExports / 简历灌入 store（issue #10）。
    * 仅在启动阶段调用一次；调用后立刻重算 stats，保证持久化的统计与文件队列一致。
    * resume 缺省时保持 store 当前值（迁移失败的老数据仍从 localStorage 水合而来）。
    */
@@ -159,6 +171,7 @@ export const useDataStore = create<DataState>()(
       taskRuns: [],
       stats: DEFAULT_STATS,
       qualifiedExports: {},
+      recentlyDeleted: [],
 
       setResumeText: (text, fileName) =>
         set((s) => {
@@ -240,6 +253,44 @@ export const useDataStore = create<DataState>()(
           return { pending: next };
         }),
 
+      softRemovePendingMany: (ids) => {
+        const targets = new Set((Array.isArray(ids) ? ids : []).map(String));
+        if (!targets.size) return 0;
+        let moved = 0;
+        set((s) => {
+          const removed = s.pending.filter((p) => targets.has(p.id));
+          if (!removed.length) return s;
+          moved = removed.length;
+          const now = Date.now();
+          const weekAgo = now - 7 * 24 * 60 * 60 * 1000;
+          // 上限 50 条 / 7 天：缓冲只为「刚删错了」，不是回收站
+          const buffer = [
+            ...s.recentlyDeleted.filter((r) => r.at >= weekAgo),
+            ...removed.map((item) => ({ at: now, item })),
+          ].slice(-50);
+          return { pending: s.pending.filter((p) => !targets.has(p.id)), recentlyDeleted: buffer };
+        });
+        return moved;
+      },
+
+      restoreRecentlyDeleted: (ids) => {
+        let restored = 0;
+        set((s) => {
+          const want = Array.isArray(ids) && ids.length ? new Set(ids.map(String)) : null;
+          const back = s.recentlyDeleted.filter((r) => (want ? want.has(r.item.id) : true));
+          if (!back.length) return s;
+          // 已存在的 id 不重复插入（避免撤销把同一岗位放两遍）
+          const alive = new Set(s.pending.map((p) => p.id));
+          const add = back.filter((r) => !alive.has(r.item.id)).map((r) => r.item);
+          restored = add.length;
+          const kept = s.recentlyDeleted.filter((r) => !(want ? want.has(r.item.id) : true));
+          return { pending: [...s.pending, ...add], recentlyDeleted: kept };
+        });
+        return restored;
+      },
+
+      purgeRecentlyDeleted: () => set({ recentlyDeleted: [] }),
+
       upsertTaskRun: (run) =>
         set((s) => {
           const exists = s.taskRuns.some((r) => r.id === run.id);
@@ -279,7 +330,7 @@ export const useDataStore = create<DataState>()(
           discovered: pending.length,
           analyzed,
         };
-        // P08：计数未变化时跳过 set，避免无条件 persist 对整个数据包（含 base64 图片简历）重复序列化
+        // 计数未变化时跳过 set，避免无条件 persist 对整个数据包（含 base64 图片简历）重复序列化
         if (
           stats.sent === next.sent &&
           stats.skipped === next.skipped &&
@@ -298,7 +349,7 @@ export const useDataStore = create<DataState>()(
           pending: Array.isArray(pending) ? pending : [],
           qualifiedExports: qualifiedExports && typeof qualifiedExports === 'object' ? qualifiedExports : {},
         };
-        // P3：简历已迁到 <userData>/queue/resume.json；缺省字段不覆盖（兼容迁移失败 / 旧文件）
+        // 简历已迁到 <userData>/queue/resume.json；缺省字段不覆盖（兼容迁移失败 / 旧文件）
         if (resume) {
           if (typeof resume.resumeText === 'string') patch.resumeText = resume.resumeText;
           if (typeof resume.resumeFileName === 'string') patch.resumeFileName = resume.resumeFileName;
@@ -311,7 +362,7 @@ export const useDataStore = create<DataState>()(
     }),
     {
       name: 'bossclaw-data',
-      // P30：防抖 + 容错持久化。日志（logs/chatLogs）已拆至独立键 bossclaw-runtime-logs（P2-05），
+      // 防抖 + 容错持久化。日志（logs/chatLogs）已拆至独立键 bossclaw-runtime-logs，
       // 本键不再承载高频写入的日志与运行时产物，序列化体积与写盘频率大幅下降；
       // 仍保留防抖合批（短窗口内多次 set 只写一次）+ 配额超限兜底（仅丢弃该次持久化，绝不抛进业务代码）。
       storage: createSafePersistStorage(),
@@ -330,7 +381,7 @@ export const useDataStore = create<DataState>()(
                 const cleaned = cleanCompanyName(p.job.company);
                 // cleanCompanyName 有两个出口：undefined（判脏：地名/保留字/长度不合理 → 置空）
                 // 与规范化后的字符串（压缩空白）。原实现只处理了前者，后者的返回值被直接丢弃，
-                // 「清洗」对合法但含多余空白的公司名完全不生效（审查 #4）。
+                // 「清洗」对合法但含多余空白的公司名完全不生效。
                 return {
                   ...p,
                   job: { ...p.job, company: cleaned === undefined ? '' : cleaned },
@@ -349,7 +400,7 @@ export const useDataStore = create<DataState>()(
         // 重启后需用户重新选择，避免应用内长期留存素材内容副本。
         const { resumeImage, experienceMaterials: _materials, ...rest } = s;
         if (isQueueFileMode()) {
-          // issue #10 / P3：队列与简历已由主进程文件承载（lib/bossclaw/queueRepo.ts）。
+          // issue #10：队列与简历已由主进程文件承载（lib/bossclaw/queueRepo.ts）。
           // 这里必须把 pending / qualifiedExports / resumeText / resumeFileName / imageResumes
           // 从 localStorage 载荷里剔除：
           //   · 它们是 bossclaw-data 体积与写入频率的绝对大头（旧数据 5MB+）；
@@ -430,7 +481,7 @@ function jobCompleteness(job?: Pick<JobMeta, 'url' | 'company' | 'location' | 's
 }
 
 /** pending 折叠重复（v2 迁移）：精确键（归一化 URL / jobId）或软匹配命中即视为同一岗位，保留更完整的一条。
- *  性能（审查 #13）：精确键改走 Map 索引，避免对每条记录都在 `kept.some` 里重算 `jobUrlKey`（O(n²)，
+ * 性能：精确键改走 Map 索引，避免对每条记录都在 `kept.some` 里重算 `jobUrlKey`（O(n²)，
  *  每次比较都要 split/trim 字符串）；软匹配只对「至少一方是弱身份」的少量记录生效，保留原语义。
  */
 function dedupePendingItems(pending: PendingItem[]): PendingItem[] {

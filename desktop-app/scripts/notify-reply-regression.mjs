@@ -1,4 +1,4 @@
-// notify-reply-regression.mjs —— 「HR 回复提醒」（P1-4）回归断言
+// notify-reply-regression.mjs —— 「HR 回复提醒」回归断言
 //
 // 为什么需要它：AI 跟聊会自动回复 HR 消息，但用户完全不知道「HR 回了什么」。
 // 本功能的价值与风险都在「提醒的克制程度」上 —— 提醒多了就是骚扰，少了等于没做：

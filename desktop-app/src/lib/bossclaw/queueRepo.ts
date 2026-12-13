@@ -1,4 +1,4 @@
-// 本地数据文件仓储（渲染侧封送）—— issue #10 / docs/存储迁移方案.md
+// 本地数据文件仓储（渲染侧封送）—— issue #10
 // ---------------------------------------------------------------------
 // 负责把 pending / qualifiedExports / resumeText / imageResumes 的落盘从 localStorage
 // 搬到 <userData>/queue/：
@@ -8,7 +8,7 @@
 //   · importQueueData / clearQueueStore：导入、恢复、清空等一次性操作；
 //   · getQueueSnapshotText：同步全量快照（导出与本地备份直接复用）。
 //
-// P3（2026-11-17）写入粒度：日常保存不再 stringify 整包，而是按条目对象引用做 diff，
+// 写入粒度：日常保存不再 stringify 整包，而是按条目对象引用做 diff，
 // 只提交「新增/变化条目 + 删除 id + 顺序变化 + resume 变化」。未变化的条目对象在
 // zustand 的不可变更新中保持同一引用，因此 diff 是 O(n) 引用比较，不深比较、不复制全量。
 //
@@ -43,7 +43,7 @@ let dirty = false;
 let suspended = false;
 let stopAutoSave: (() => void) | null = null;
 
-// ===== 增量 diff 基准（P3）=====
+// ===== 增量 diff 基准 =====
 // pending 的每次更新都是不可变替换：未变化的条目保持同一对象引用，
 // 因此「引用不同」等价于「内容变化」，无需深比较。
 let lastWrittenById = new Map<string, PendingItem>();

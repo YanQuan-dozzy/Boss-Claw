@@ -1,4 +1,4 @@
-// 运行时日志 store（P2-05：logs / chatLogs 从 bossclaw-data 拆出的独立持久化）
+// 运行时日志 store（logs / chatLogs 从 bossclaw-data 拆出的独立持久化）
 // ---------------------------------------------------------
 // 背景：日志是高频写入的运行时产物（批量沟通/采集/投递每个阶段都 addChatLog / addLog），
 // 与简历/画像/岗位等业务数据同存一个 key（bossclaw-data）时，日志暴涨会连带整包反复序列化
@@ -16,7 +16,7 @@ import { createSafePersistStorage } from '@/lib/persistSafe';
 export type LogLevel = 'info' | 'warn' | 'error' | 'success';
 export interface LogEntry {
   /**
-   * 稳定唯一 id（审查 #96）：渲染列表的 key 用它。
+   * 稳定唯一 id：渲染列表的 key 用它。
    * 旧实现用 `\`${time}-${index}\``，而 index 取自 `logs.slice(-80)` 的窗口下标 ——
    * 每来一条新日志整个窗口位移，所有 key 都变 → 即便 `LogItem` 已 `memo` 也会全量重挂载。
    * 兼容历史持久化数据：缺该字段时读取侧回落旧口径。
@@ -101,7 +101,7 @@ export const useRuntimeLogsStore = create<RuntimeLogsState>()(
       clearChatLogs: () => set({ chatLogs: [] }),
     }),
     {
-      // P2-05：独立小键承载运行时日志；storage.ts 登记表标为「不导出、不备份、清空时清除」。
+      // 独立小键承载运行时日志；storage.ts 登记表标为「不导出、不备份、清空时清除」。
       // 该键自身超限时 persistSafe 直接丢整个键（日志为运行时产物，重启即重新累积），不牵连业务数据。
       name: 'bossclaw-runtime-logs',
       storage: createSafePersistStorage(),

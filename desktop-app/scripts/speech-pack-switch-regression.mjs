@@ -4,7 +4,7 @@
 //   1) 两套包可以并存，status 必须同时报出来（否则切换按钮无处可点）；
 //   2) 切换只改偏好 settings.ttsPack，不改文件；删掉当前生效的那套要自动回落另一套；
 //   3) modelConfig() 必须按生效包分派引擎：Kokoro → kokoro 配置，MeloTTS → vits 且 dataDir 为空
-//      （MeloTTS 塞 espeak-ng-data 会直接加载失败，这是 2026-10-31 实测踩过的坑）。
+// MeloTTS 塞 espeak-ng-data 会直接加载失败，这是实测踩过的坑。
 //
 // 用法：node scripts/speech-pack-switch-regression.mjs
 import Module from 'node:module';

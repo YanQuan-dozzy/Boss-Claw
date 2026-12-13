@@ -8,7 +8,7 @@ import type { ModelProvider } from './types';
  * 因此这里集中声明「哪个模型能不能思考、开关字段叫什么、强度档有哪些」，
  * 由 **设置页 UI** 与 **llm.ts 请求构造** 共用同一份结论 —— 禁止在别处另写一套判断。
  *
- * 口径来源（2026-09-16 联网核对官方文档）：
+ * 口径来源（联网核对官方文档）：
  *   · DeepSeek  `api-docs.deepseek.com/guides/thinking_mode`
  *       开关 `{"thinking":{"type":"enabled"|"disabled"}}`，强度 `reasoning_effort: low|high|max`，
  *       默认 thinking=enabled + effort=high；思考模式下 `temperature` 无效（不报错）；
@@ -144,7 +144,7 @@ export function resolveThinkingProfile(
   provider: ModelProvider | string | undefined,
   modelName: string | undefined,
   baseUrl?: string,
-  discoveredCapability?: { reasoning?: boolean; reasoningLevels?: string[] },
+  discoveredCapability?: { reasoning?: boolean; reasoningLevels?: string[]; thinkingFormat?: string; thinkingCanDisable?: boolean },
 ): ThinkingProfile {
   const name = String(modelName || '').trim().toLowerCase();
   if (!name) return UNSUPPORTED;
@@ -180,18 +180,37 @@ export function resolveThinkingProfile(
 
 /** 由网关 /v1/models 探测结果构造思考档案。能力未被网关声明时返回 unsupported（fail-safe）。 */
 export function thinkingProfileFromDiscovered(
-  cap: { reasoning?: boolean; reasoningLevels?: string[] },
+  cap: { reasoning?: boolean; reasoningLevels?: string[]; thinkingFormat?: string; thinkingCanDisable?: boolean },
 ): ThinkingProfile {
   if (cap.reasoning !== true) return UNSUPPORTED;
+  // thinkingFormat="deepseek"（网关声明）：开关写法与 DeepSeek 官方一致；其它取值按通用开关
+  // 写法处理。thinkingCanDisable=false → always-on（服务侧固定开启，传 disabled 会失败）。
   const levels = Array.isArray(cap.reasoningLevels) ? cap.reasoningLevels : [];
   const efforts = levels.filter((x) => typeof x === 'string' && x.length > 0);
+  const canDisable = cap.thinkingCanDisable !== false;
+  const deepseekStyle = String(cap.thinkingFormat || '').toLowerCase() === 'deepseek';
+  const on = deepseekStyle ? DEEPSEEK.on : { thinking: { type: 'enabled' } };
+  const off = deepseekStyle ? DEEPSEEK.off : { thinking: { type: 'disabled' } };
+  const effortField = 'reasoning_effort';
+  const defaultEffort = efforts.length ? (efforts.includes('medium') ? 'medium' : efforts[0]) : undefined;
+  if (!canDisable) {
+    return {
+      mode: 'always-on',
+      on,
+      off: null,
+      effortField,
+      efforts,
+      defaultEffort,
+      note: '网关声明支持思考且不可关闭（固定开启），仅可调整强度档',
+    };
+  }
   if (efforts.length === 0) {
     // 网关声明了 reasoning 但没给等级：仍可开关思考（OpenAI 风格无 thinking 字段时给不了关闭写法）
     return {
       mode: 'toggleable',
-      on: { thinking: { type: 'enabled' } },
-      off: { thinking: { type: 'disabled' } },
-      effortField: 'reasoning_effort',
+      on,
+      off,
+      effortField,
       efforts: [],
       defaultEffort: undefined,
       note: '网关声明支持思考（未提供等级档位），开关已可用',
@@ -199,11 +218,11 @@ export function thinkingProfileFromDiscovered(
   }
   return {
     mode: 'toggleable',
-    on: { thinking: { type: 'enabled' } },
-    off: { thinking: { type: 'disabled' } },
-    effortField: 'reasoning_effort',
+    on,
+    off,
+    effortField,
     efforts,
-    defaultEffort: efforts.includes('medium') ? 'medium' : efforts[0],
+    defaultEffort,
     note: `网关声明支持思考（等级：${efforts.join(' / ')}）`,
   };
 }

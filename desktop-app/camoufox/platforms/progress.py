@@ -129,7 +129,7 @@ class ProgressStore:
             payload = {}
         except (OSError, json.JSONDecodeError, ValueError):
             # 读失败 ≠ 没有数据：直接当空会在下一次 _flush() 时把磁盘上的断点**整文件覆盖掉**
-            # （_flush 用 self._combos 全量覆写，见审查 #109）。这里先把疑似损坏/被占用的文件
+            # _flush 用 self._combos 全量覆写。这里先把疑似损坏/被占用的文件
             # 改名备份，再以空状态继续 —— 原始数据留在 ~/.bossclaw 下待人工恢复，绝不静默销毁。
             payload = {}
             try:

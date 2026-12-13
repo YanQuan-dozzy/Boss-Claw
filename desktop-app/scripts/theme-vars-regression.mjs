@@ -1,4 +1,4 @@
-// 主题变量单一来源守卫（审查 P5-01 / H10）：
+// 主题变量单一来源守卫：
 // 运行时主题变量由 App.tsx 用 theme.ts::cssVars(effective) 内联覆盖到 <html> 内联样式，
 // cssVars 是唯一运行时来源。本脚本断言：
 //   A. cssVars 的 light 与 dark 两个分支键集合完全相等（缺任一侧 = 主题间分叉）；
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cssRaw = fs.readFileSync(path.join(desktopRoot, 'src', 'index.css'), 'utf8');
 // 先剥离 CSS 注释：注释里出现的 `var(--status-*-rgb)` 这类「示意写法」不能被当成真实引用
-// （审查 #114 批次踩到：通配写法 `--status-*` 被正则截成 `--status-` → 误报悬空变量）。
+// 批次踩到：通配写法 `--status-*` 被正则截成 `--status-` → 误报悬空变量。
 const css = cssRaw.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
 const ts = fs.readFileSync(path.join(desktopRoot, 'src', 'theme.ts'), 'utf8');
 
@@ -20,7 +20,7 @@ const ts = fs.readFileSync(path.join(desktopRoot, 'src', 'theme.ts'), 'utf8');
 const cssRefs = new Set([...css.matchAll(/var\((--[a-z0-9-]+)/g)].map((m) => m[1]));
 // index.css 中自身定义的变量（--name: value）。
 // 前导边界允许：行首、`;`、`{`、`}`、块注释结束 `*/`（本脚本曾漏掉「紧跟在注释块之后」的定义，
-// 导致 --brand / --status-*-rgb / --z-* 等被误判为「无来源」—— 见审查 #114 批次）。
+// 导致 --brand / --status-*-rgb / --z-* 等被误判为「无来源」批次）。
 const cssDefined = new Set(
   [...css.matchAll(/(?:^|[;{}\n]|\*\/)\s*(--[a-z0-9-]+)\s*:/gm)].map((m) => m[1])
 );

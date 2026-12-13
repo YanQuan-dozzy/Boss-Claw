@@ -45,7 +45,7 @@ const KEY_LABELS: Record<string, string> = {
 export default function StorageUsageCard() {
   const failures = usePersistFailures();
   const [usage, setUsage] = useState<StorageUsage>(() => measureStorageUsage());
-  // 队列 / 简历已迁到 <userData>/queue/（issue #10 + P3）：不占上文的 50MB localStorage 额度，
+  // 队列 / 简历已迁到 <userData>/queue/（issue #10）：不占上文的 50MB localStorage 额度，
   // 因此单独分行展示磁盘占用，避免用户误把「额度快满了」与「队列很大」画等号。
   const [fileUsage, setFileUsage] = useState<{ queue: number; resume: number; total: number; items: number } | null>(null);
   const refreshQueue = useCallback(async () => {

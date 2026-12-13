@@ -1,4 +1,4 @@
-// calibration-regression.mjs —— 评分校准（P1-1）回归断言
+// calibration-regression.mjs —— 评分校准回归断言
 //
 // 为什么需要它：校准输出的是一句给人看的结论，错了不会报错、只会误导人去改评分提示词。
 // 三类必须锁死的行为：

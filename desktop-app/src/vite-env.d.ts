@@ -108,7 +108,7 @@ interface ElectronBridgeApi {
   backupWrite?: (bundle: unknown) => Promise<{ ok?: boolean; file?: string; size?: number; error?: string }>;
   backupRead?: () => Promise<{ ok?: boolean; file?: string | null; bundle?: { updatedAt?: number; keys?: Record<string, string | null> } | null; error?: string }>;
   backupDelete?: () => Promise<{ ok?: boolean; error?: string }>;
-  // 岗位/简历文件仓储（issue #10 / P3）：存于 <userData>/queue/（per-item + index + resume）
+  // 岗位/简历文件仓储（issue #10）：存于 <userData>/queue/（per-item + index + resume）
   // 'localstorage' 表示已通过 BOSSCLAW_QUEUE_STORE 环境变量回滚到旧路径
   queueStoreMode?: 'file' | 'localstorage';
   queueLoad?: () => Promise<{ ok: boolean; data?: unknown; source?: string; recovered?: boolean; corrupt?: boolean; error?: string }>;
@@ -161,7 +161,7 @@ interface ElectronBridgeApi {
   mockInterviewTtsClearCache?: () => Promise<{ ok: boolean; freedBytes?: number; error?: string }>;
   mockInterviewAsr?: (opts: unknown) => Promise<unknown>;
   mockInterviewAsrWarmup?: () => Promise<unknown>;
-  // 克隆音色（P4-B）
+  // 克隆音色
   mockInterviewVoiceList?: () => Promise<unknown>;
   mockInterviewVoiceCreate?: (payload: unknown) => Promise<unknown>;
   mockInterviewVoicePackPick?: () => Promise<unknown>;

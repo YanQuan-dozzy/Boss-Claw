@@ -27,7 +27,7 @@ import {
 import type { WorkSchedule } from './workSchedule';
 
 // ===== 薪资区间解析（统一折算到「千元/月」，唯一实现；priority.salaryPriority 与本文件共用）=====
-// 单位必须与数字「成对」解析（审查 P3-02/P3-04：曾把「8千-1.2万」错算成 12~80 K/月，真实 8~12K）。
+// 单位必须与数字「成对」解析（曾把「8千-1.2万」错算成 12~80 K/月，真实 8~12K）。
 // 日薪/时薪折算的月工作日基数由调用方按工作制度传入（双休 22 / 大小周 24 / 单休 26，见 workSchedule.ts）。
 export interface SalaryRange {
   low: number; // 千元/月
@@ -45,7 +45,7 @@ const ANNUAL_RE = /年薪|年包|每年|万\s*[-\/]\s*年|[-\/]\s*年/;
 /**
  * 薪资文本归一化（**唯一权威**，parseSalaryRange 入口必过）。
  *
- * 为什么必须有这一步（2026-10-01 猎聘「薪资解析错误」根因）：
+ * 为什么必须有这一步（猎聘「薪资解析错误」根因）：
  * 采集链路（webview.cjs 的 `pickFromCard` / 节点文本，以及部分平台的链接文本兜底）
  * 会把**链接尾部的 query / hash 残留**带进 salary 字段，实测形如：
  *   `200-300元?salary=1`、`15-22k?salary=1`
@@ -193,7 +193,7 @@ function degreeLevel(text: string): number {
 }
 
 // ===== 经验：本地不再计算 =====
-// 口径（2026-09-14 定）：经验维度**完全交给 AI 五维评估**（job-analysis 的 dimensionScores.experience，
+// 口径：经验维度**完全交给 AI 五维评估**（job-analysis 的 dimensionScores.experience，
 // 提示词已规定「年限不足 → 降到谨慎档（60），绝不判不推荐」）。本地解析 JD 要求年限 / 画像经历区间
 // 属于对同一事实的重复判断，且口径与 AI 不一致（本地会按比例压分甚至误判），因此整块删除：
 //   - 删 parseExperienceYears / parseMonthSpan / mergeMonthSpans / profileExperienceYears / jdRequiredExperienceYears；
@@ -320,7 +320,7 @@ export interface LocalMatchResult {
   gaps: string[];
 }
 
-// ===== 维度权重单一来源（P3-05；P1-08 已加语义注释）=====
+// ===== 维度权重单一来源（已加语义注释）=====
 // 「本地可计算维度」与「AI 五维」是两组刻意不同的集合（共同维度权重数值一致）：
 //  - LOCAL_DIM_WEIGHTS：含 location、不含 experience（经验本地恒 null，Σ=0.94）；
 //  - AI_DIM_WEIGHTS：含 experience、不含 location（location 恒取本地值，Σ=0.90）。
@@ -404,7 +404,7 @@ export function cleanGapList(gaps: unknown[], profile: Profile | null, resumeTex
 }
 
 // ===== 本地匹配上下文（一次解析、多处复用，避免子步骤重复计算）=====
-// P3-08 拆分依据：原 computeLocalMatch 约 320 行、9 个内联硬约束 + 5 个维度混在一个函数里，
+// 拆分依据：原 computeLocalMatch 约 320 行、9 个内联硬约束 + 5 个维度混在一个函数里，
 // 无法对单个约束写粒度化单测，新增约束也容易插错位置。拆分后：
 //   - 共享事实解析一次进 ctx，硬约束与维度子函数各自消费、互不重复计算；
 //   - collectHardBlocks 独立导出，可对单个约束扩展断言（scripts/score-regression.mjs）；
@@ -527,7 +527,7 @@ function buildLocalMatchContext(
   };
 }
 
-// ===== 硬约束收集（P3-08：每个约束一条规则，顺序即展示顺序）=====
+// ===== 硬约束收集（每个约束一条规则，顺序即展示顺序）=====
 // 注意：matching.ts 用 `local.hardBlocks.slice(0, 2).join('；')` 生成拦截文案，
 // 新增约束必须追加在数组末尾、不要插到中间——顺序改变会连带改变展示文案。
 function collectHardBlocksFromCtx(ctx: LocalMatchContext): string[] {
@@ -796,7 +796,7 @@ function computeEducationScore(ctx: LocalMatchContext): number | null {
 // ===== 加权综合分 + 置信度（null 维度剔除后重归一化）=====
 // 权重说明：技能/方向是匹配核心；薪资在不对称评分后区分度提升，权重上调；
 // 地点命中恒为 100（区分度低）降权；**经验已交给 AI，不参与本地加权**。
-// 语义注意（P1-08/P3-05）：本表是「本地可计算维度」（含 location、无 experience，Σ=0.94）；
+// 语义注意：本表是「本地可计算维度」（含 location、无 experience，Σ=0.94）；
 // matching.ts::mergeAiDimensions 引用上方导出的 AI_DIM_WEIGHTS（Σ=0.90，含 experience、无 location），
 // 两侧共同维度权重数值刻意一致 —— 差异是设计意图，勿"补齐"成同名同集合。
 interface LocalScores {

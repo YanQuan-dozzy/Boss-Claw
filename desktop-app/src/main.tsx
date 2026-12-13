@@ -7,7 +7,7 @@ import { useAppStore } from './store/useAppStore';
 import { useRuntimeLogsStore } from './store/useRuntimeLogsStore';
 import { useEffectiveTheme } from './lib/useEffectiveTheme';
 import './index.css';
-// P5-06：UI 精修层独立文件，必须在此处（index.css 之后）引入，保证「文件靠后覆盖」语义
+// UI 精修层独立文件，必须在此处（index.css 之后）引入，保证「文件靠后覆盖」语义
 import './index.polish.css';
 // antd v5 基础样式重置（确保 Segmented/Button 等组件有正确的胶囊/边框样式）
 import 'antd/dist/reset.css';
@@ -21,7 +21,7 @@ import { installAntdPopupAlignGuard } from './lib/antdPopupAlignGuard';
 
 type AppComponent = React.ComponentType;
 
-// P30：渲染进程全局兜底——网络卡顿/异步异常导致的未捕获错误与 rejection 不应静默吞掉，
+// 渲染进程全局兜底——网络卡顿/异步异常导致的未捕获错误与 rejection 不应静默吞掉，
 // 统一记录到日志面板（addLog 低频、日志已拆独立小键防抖持久化，不会放大卡顿），便于定位「无故卡死」根因。
 function installGlobalErrorCatch(): void {
   const report = (kind: string, detail: unknown): void => {
@@ -80,7 +80,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
 }
 
 /**
- * 启动顺序（issue #10 / docs/存储迁移方案.md §3）：
+ * 启动顺序（issue #10）：
  *   1) 一次性迁移：localStorage 里的 pending/qualifiedExports → <userData>/queue/queue-store.json
  *      （先写文件、读回校验，成功后才剥离 localStorage；任何一步失败自动退回旧路径）
  *   2) 水合队列文件；文件为空时尝试从本地备份回签

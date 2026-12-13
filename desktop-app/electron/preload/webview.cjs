@@ -8,7 +8,7 @@
 //      - 投递  : POST /wapi/zpgeek/friend/add.json { encryptJobId, encryptBossId, greeting }
 //   2. 页面信息回传（nav / login-state）供地址栏、标签页、登录态显示。
 //   3. 真实输入通道（jc:webview-input）——BOSS 受控 contenteditable 只认真实输入（isTrusted:true）。
-//      · 2026-10-03 收口第一期：**BOSS 聊天链路**（立即沟通 / 发送按钮 / 弹窗确认 / 输入前悬停）
+//      · 收口第一期：**BOSS 聊天链路**（立即沟通 / 发送按钮 / 弹窗确认 / 输入前悬停）
 //        已改为真实事件优先（humanClickElement：真实优先、合成兜底，带重复点击去重）。
 //      · 采集用的卡片点击**必须保持合成**（依赖 cancelable 事件阻止默认导航），见 clickElement 注释。
 //      · 非 BOSS 平台按钮（智联 / 猎聘 / 前程无忧）**本期未收口**：那些平台的合成点击已验证可用，
@@ -29,6 +29,15 @@ const { readLiepinImState, findNewLiepinConversation, normalizeLiepinText, readL
 // 人类化输入计划（纯函数，零 DOM 依赖 → 单测见 desktop-app/scripts/humanize-regression.mjs）。
 // 只负责「怎么动」，不发事件；真实点击/输入仍走 jc:webview-input 主进程通道。
 const humanize = require('./humanize.cjs');
+// 出站文本闸门（与主进程 electron/lib/outbound-text.cjs 同一实现，事故 A2）：
+// 内置浏览器的招呼语 / 预填同样可能拿到结构化对象，必须在写入页面前拒绝 `[object Object]`。
+const { validateOutboundText } = require('../lib/outbound-text.cjs');
+
+/** 校验一条即将写入页面 / 发出的文本：ok=false 时调用方必须停止发送并回报 reason。 */
+function gateOutboundText(raw) {
+  const v = validateOutboundText(raw);
+  return v.ok ? { ok: true, text: v.text } : { ok: false, reason: `${v.message}（${v.code}）` };
+}
 // ===== 防重复注入保护（session.setPreloads 与元素 preload 属性双路径可能重复注入同一脚本）=====
 (function () {
   if (typeof window !== 'undefined' && window.__bossclawWebviewPreload) return;
@@ -53,8 +62,8 @@ try { notify('preload-alive', { url: location.href, time: Date.now() }); } catch
 // sandboxed preload 与页面共享 window，此标记在页面上下文可见；无此标记 = preload 未注入
 try { window.__bossclawPreload = Date.now(); } catch {}
 
-// 注：主世界反检测补丁**不在 preload 注入**，原因（2026-10-02 实测，见
-// docs/内置浏览器反检测评估报告-2026-10-02.md §5 与 tmp/stealth-probe/out/verify-inject-timing-*.json）：
+// 注：主世界反检测补丁**不在 preload 注入**，原因见
+// tmp/stealth-probe/out/verify-inject-timing-*.json：
 //   本 preload 运行在隔离世界，改不了主世界 navigator；改用 webFrame.executeJavaScript 送主世界
 //   虽然可行，但实测其执行时机**仍晚于页面第一段内联脚本**（head 采样时补丁标记为 null），
 //   与主进程 did-start-loading 通道等价、却多一层依赖 —— 故不做。
@@ -213,7 +222,7 @@ function platformExtractJob() {
 // 根因1：智联等固定宽度站点 html/body 设了 overflow-x:hidden + 固定宽度布局，当内置
 // webview 视口宽度小于其设计最小宽度时，右侧内容被裁剪且无横向滚动条，无法左右拖动。
 // 根因2：BOSS 直聘为响应式布局，窄视口下内容被压缩填满视口（无横向溢出），同样不会
-// 出现横向滚动条（2026-09-17 实测确认）。
+// 出现横向滚动条（实测确认）。
 // 修复：1) 强制 html/body 允许横向滚动并显示滚动条（全平台）；
 //      2) BOSS 额外强制根元素保持桌面设计宽度 min-width:1200px —— 视口更窄时产生
 //         横向溢出 → 出现横向滚动条，与固定宽度平台行为一致；视口 ≥ 1200px 时
@@ -429,9 +438,10 @@ async function handleBossApi(action, params = {}) {
     case 'friendAdd': {
       const encryptJobId = String(params.encryptJobId || '').trim();
       const encryptBossId = String(params.encryptBossId || '').trim();
-      const greeting = String(params.greeting || '').trim();
+      const gated = gateOutboundText(params.greeting);
+      if (!gated.ok) return { error: gated.reason };
+      const greeting = gated.text;
       if (!encryptJobId) return { error: 'missing encryptJobId' };
-      if (!greeting) return { error: 'missing greeting' };
       const body = { encryptJobId, greeting };
       if (encryptBossId) body.encryptBossId = encryptBossId;
       return await zpFetch('/wapi/zpgeek/friend/add.json', {
@@ -1517,7 +1527,7 @@ async function enterChat() {
     location.href = href; // 跨域导航到 app.zhipin.com，preload 会重新注入
     return null;
   }
-  // 顺序说明（2026-10-03 调整）：**真实点击优先**，不再是「先合成、失败再真实」。
+  // 顺序说明（调整）：**真实点击优先**，不再是「先合成、失败再真实」。
   // 依据：BOSS 的交互按钮有线上实测证明只认 isTrusted（合成点击零反应），
   // 先合成等于必然多花一次 3s 等待 + 一次无效点击（无效点击本身也是行为层噪声）。
   // 合成点击保留为兜底：真实点击要求元素在视口内，滚出视口时有兜底才不会整链路空转。
@@ -1644,8 +1654,13 @@ async function domApply(arg) {
 }
 
 async function domApplyOnce({ job = {}, greeting = '' } = {}) {
-  const safeGreeting = String(greeting || '').replace(/\s+/g, ' ').trim();
+  const gated = gateOutboundText(greeting);
+  const safeGreeting = gated.ok ? gated.text : '';
   try {
+    if (!gated.ok) {
+      notify('apply-stage', { stage: 'failed', error: `招呼语未通过出站校验，已停止发送：${gated.reason}` });
+      return;
+    }
     if (safeGreeting.length < 8) {
       notify('apply-stage', { stage: 'failed', error: '求职招呼语为空或过短，已停止发送' });
       return;
@@ -2005,7 +2020,7 @@ function collectCards(quiet = false) {
   }));
   // 嵌套归并：**同一岗位的嵌套命中只保留最外层卡**。
   // 为什么必须有它：`[class*="..."]` 这类前缀选择器会同时命中卡片**内层的子元素**，而
-  // `closest()` 先匹配自身 → 子元素不被归一成外层卡。智联 2026-09 新版卡片结构
+  // `closest()` 先匹配自身 → 子元素不被归一成外层卡。智联新版卡片结构
   // （`div.job-card` > `div.job-card__title-row` > `span.job-card__salary`）下，同一个岗位
   // 会被 `[class*="job-card"]` 命中 3 次，一次采集就产出 3 条：
   //   ① 整卡（标题+薪资+标签+公司+地点）② 标题行（标题+薪资）③ 仅薪资（如「6000-8000元」）
@@ -2053,7 +2068,7 @@ const SALARY_LINE_RE = /\d+(?:\.\d+)?\s*[-–~]\s*\d+(?:\.\d+)?\s*[Kk万]|\d+\s*
 /**
  * 卡片文本里的薪资兜底提取正则（**浏览期唯一权威**，全部薪资兜底一律引用本常量）。
  *
- * 2026-10-01 收口：这条正则在改造前被**内联复制 5 处**（详情页 scopeText 兜底 / 列表有效性
+ * 收口：这条正则在改造前被**内联复制 5 处**（详情页 scopeText 兜底 / 列表有效性
  * 判定 `hasSalaryText` / `cardFields` / `extractJobFromCardOnly` / 详情页 `salaryMatch`）。
  * 修复猎聘「薪资解析错误」时只改了其中一处，其余三处继续用旧形态 → 静默不一致。
  * 现集中为单一常量，新增薪资形态只改这里。
@@ -2176,7 +2191,7 @@ function cardIdentity(card) {
 // ===== 平台专属「结构型」字段提取 =====
 // 为什么不能只靠 CSS 选择器：猎聘薪资节点的类名是 CSS Modules 哈希（如 `_40108qjbMk`，每次发布都变），
 // 而它与标题容器 `jobTitleBox` 是**兄弟关系**（没有语义类名可供 `[class*=...]` 命中）。
-// 真机取证（2026-10-01，用户提供的 /zhaopin/ 搜索页源码）：
+// 真机取证（用户提供的 /zhaopin/ 搜索页源码）：
 //   <div class="_40108bQFNb">                     ← 行容器
 //     <div class="_40108ZRrnt jobTitleBox">…</div> ← 标题+【城市】
 //     <span class="_40108qjbMk">200-300元/天</span> ← 薪资（哈希类名，无稳定钩子）
@@ -2521,7 +2536,7 @@ async function visualCollect(opts = {}) {
   collectCtl.paused = false;
   collectCtl.stopped = false;
   collectCtl.settleMs = Math.max(400, Number(opts.settleMs) || 1200);
-  // 审查 #10：采集节奏（ms/步）必须**每步实时读取** —— collect-control 的 speed（加速/减速）
+  // 采集节奏（ms/步）必须**每步实时读取** —— collect-control 的 speed（加速/减速）
   // 写的是 collectCtl.settleMs，而原实现把它在采集开始时捕获为函数内局部常量，
   // 运行期没有任何读者改读 collectCtl.settleMs → 用户点「加速/减速」是**死控制**。
   // 现改为每次使用都取当前值（保留 400ms 下限，与 collect-control 的写入口径一致）。
@@ -2542,7 +2557,7 @@ async function visualCollect(opts = {}) {
   notify('collect-progress', { phase: 'start', index: 0, total: 0, maxJobs, status: '准备中' });
 
   // 一次性 DOM 诊断：把每个选择器命中数和前若干节点 className 发给 React（只发一次）
-  // P4-04：诊断口径统一读适配表（与 :2325 非 BOSS 分支同源），不在此处硬编码选择器
+  // 诊断口径统一读适配表（与:2325 非 BOSS 分支同源），不在此处硬编码选择器
   try {
     const diagSelectors = PLATFORM_LIST_SELECTORS[PLATFORM] || PLATFORM_LIST_SELECTORS.boss;
     const diagLines = diagSelectors.map((s) => `${s}=${all(s).length}`);
@@ -2862,7 +2877,7 @@ function pageStatusData() {
 
 // ===== 只读页面抽取（page-read）：供外部 agent 探索当前页面 =====
 // 返回 URL/标题/正文文本（截断）+ 列表卡摘要 + 正文链接（仅当前页面，不滚动、不点击）。
-// links（2026-11-16 新增，企业背调 B 层用）：搜索结果页的「来源」要靠锚文本与 href 对上，
+// links（新增，企业背调 B 层用）：搜索结果页的「来源」要靠锚文本与 href 对上，
 // 正文文本里没有 href。只取可见锚点、限长、去重，且**不请求**任何地址 —— 纯 DOM 读。
 function pageReadData() {
   let cards = [];
@@ -2910,7 +2925,9 @@ function pageReadData() {
 // ===== 半自动预填（prefill-greeting）：打开沟通 + 填入草稿，绝不自动发送 =====
 // 对齐 domApply 的 fill_message 步，但删除 send_message / verify_message —— 发送交给用户点。
 async function prefillGreetingText(rawText) {
-  const greeting = String(rawText || '').replace(/\s+/g, ' ').trim();
+  const gated = gateOutboundText(rawText);
+  if (!gated.ok) return { ok: false, reason: `招呼语未通过出站校验：${gated.reason}` };
+  const greeting = gated.text;
   try {
     if (greeting.length < 8) return { ok: false, reason: '招呼语为空或过短，无法预填' };
     let input = chatInput();
@@ -2945,7 +2962,7 @@ async function prefillGreetingText(rawText) {
 //   因此本通道采集**卡片 DOM 字段**（标题 / 公司 / 薪资 / 地点 / 标签 / 链接）——但不再用
 //   「整卡文本」冒充 JD。
 //
-// 详情 JD 的来源（2026-09 更正，原注释称「由 Camoufox 补齐」不准确：camoufox/platforms/
+// 详情 JD 的来源（更正，原注释称「由 Camoufox 补齐」不准确：camoufox/platforms/
 // {liepin,zhaopin,job51}.py 只做列表级，无详情段）：
 //   · 智联 zhaopin → **本文件 `enrichJobDetail()`**：按卡片链接里的 number 调平台自己的
 //     职位详情接口（`platform-adapters.cjs` 的 zhaopinJobDetailUrl，口径与出处见该处注释），
@@ -2955,7 +2972,7 @@ async function prefillGreetingText(rawText) {
 //     按卡片链接的 jobId 取同源详情页 `/job/<id>.shtml` 的 HTML，交给
 //     `platform-adapters.cjs::parseLiepinJobDetailHtml()` 解析（口径与真机证据见该处注释）。
 //     为什么不用 JSON 接口：猎聘详情页本身就是 SSR，JD/HR/薪资/属性全在同一份 HTML 里，
-//     没有独立的匿名详情 JSON 接口可用（2026-10-01 真机取证）；同源 fetch 与页面自身导航同权限。
+//     没有独立的匿名详情 JSON 接口可用（真机取证）；同源 fetch 与页面自身导航同权限。
 //   · 前程无忧 → 目前只有列表字段（详情页形态需另行实测，勿照抄猎聘/智联参数）。
 // 复用件：collectCtl（暂停/继续/停止/调速）/ smoothScrollIntoView / highlightElement /
 //         scrollJobListLoadMore / collectCards / cardIdentity / cardFields / collectCardKey。
@@ -3145,7 +3162,7 @@ async function enrichJobDetail(job) {
       ? '详情页未解析出 JD 正文（页面结构变更或登录墙）'
       : '详情接口载荷结构不符（无 detailedPosition）';
     // 熔断判据必须是**连续**失败（streak），不能用累计 failed —— 否则一批岗位里零星几条
-    // 「平台本就没写 JD / 载荷缺字段」就足以把整批补 JD 提前熔断，后续岗位 JD 全缺（见审查 #80）。
+    // 「平台本就没写 JD / 载荷缺字段」就足以把整批补 JD 提前熔断，后续岗位 JD 全缺。
     if (jdFillState.streak >= JD_FILL_FAIL_STREAK_LIMIT && !jdFillState.stopped) {
       jdFillState.stopped = `连续 ${jdFillState.streak} 次载荷不可解析`;
       notifyJdFillStop(jdFillState.stopped, job);
@@ -3188,7 +3205,7 @@ async function visualCollectListOnly(opts = {}) {
   collectCtl.paused = false;
   collectCtl.stopped = false;
   collectCtl.settleMs = Math.max(400, Number(opts.settleMs) || 1200);
-  // 审查 #10：采集节奏（ms/步）必须**每步实时读取** —— collect-control 的 speed（加速/减速）
+  // 采集节奏（ms/步）必须**每步实时读取** —— collect-control 的 speed（加速/减速）
   // 写的是 collectCtl.settleMs，而原实现把它在采集开始时捕获为函数内局部常量，
   // 运行期没有任何读者改读 collectCtl.settleMs → 用户点「加速/减速」是**死控制**。
   // 现改为每次使用都取当前值（保留 400ms 下限，与 collect-control 的写入口径一致）。
@@ -3412,7 +3429,7 @@ function firstVisible(selectors) {
 }
 
 // ===== 智联「继续沟通」入口：点击进入聊天（保留动作），招呼语发送移入「自动沟通」队列 =====
-// 口径来源（2026-09 真机详情页源码）：
+// 口径来源（真机详情页源码）：
 //   · 已投递/已建会话岗位，详情页主操作按钮文案是「继续沟通」（`.summary-planes__action button`）；
 //     投递成功还会弹「打招呼弹窗」（`.deliver-greeting-modal`，标题「已向对方发送简历和打招呼语」，
 //     主按钮同为「继续沟通」）。
@@ -3466,7 +3483,7 @@ async function platformApplyOnce(args = {}) {
     if (platform === 'liepin') {
       // ===== 猎聘详情页：打开目标会话 → 填写本岗位招呼语 → 发送 → 核对新增消息 =====
       //
-      // 2026-10-01 真机源码取证（用户提供的 `岗位.txt` 详情页 HTML），纠正三处旧口径：
+      // 真机源码取证（用户提供的 `岗位.txt` 详情页 HTML），纠正三处旧口径：
       //   ① **「聊一聊」是 <a> 不是 <button>** —— 主操作区
       //      `section.job-apply-container .job-apply-operate .apply-box > a.btn-main[data-selector="chat-chat"]`；
       //      右侧招聘者卡片还有一处分身
@@ -3481,7 +3498,9 @@ async function platformApplyOnce(args = {}) {
       //      这里对齐智联：**只在风控类容器内**判定。
       //
       // 窗口打开或按钮变「继续聊」只表示会话就绪，不能证明招呼语已发送。
-      const safeGreeting = normalizeLiepinText(greeting);
+      const liepinGated = gateOutboundText(greeting);
+      if (!liepinGated.ok) return fail('failed', { error: `猎聘招呼语未通过出站校验：${liepinGated.reason}` });
+      const safeGreeting = normalizeLiepinText(liepinGated.text);
       if (safeGreeting.length < 8) return fail('failed', { error: '猎聘招呼语为空或过短，已停止发送' });
       const btnSelectors = [
         // ① 主操作区「聊一聊」（真机 `<a class="btn-main" data-selector="chat-chat">`）
@@ -3848,7 +3867,7 @@ ipcRenderer.on('ui-eval', (_e, arg) => {
   let res = { error: '未知操作' };
   try {
     if (op === 'query') {
-      // 审查 2026-10-21 C-4：旧实现把 uvSnapshot 调了两次（两次全 DOM 扫描），
+      // 旧实现把 uvSnapshot 调了两次（两次全 DOM 扫描），
       // 且 count 取的是「截断后」的数量。这里只扫一次：count 明确表示「本次返回的条数」
       // （受 limit 上限约束，不是页面上的元素总数）。
       const elements = uvSnapshot(selector, arg.limit);
@@ -3921,7 +3940,7 @@ setTimeout(() => { safeReport('nav'); safeReport('login'); }, 4000);
 const ipcChannels = PLATFORM === 'boss'
   ? ['boss-api', 'extract-job', 'start-apply', 'open-chat', 'visual-collect', 'collect-control', 'webview-command', 'page-read', 'page-status', 'prefill-greeting', 'ui-eval',
      'spa-back', 'spa-forward', 'force-resize']
-  // 非 BOSS 平台自 2026-09-15 起也支持「可视化采集（列表级）」→ 这两个通道必须注册，
+  // 非 BOSS 平台自也支持「可视化采集（列表级）」→ 这两个通道必须注册，
   // 否则宿主 sendInTab('visual-collect') 无监听器、collect-done 永不回传，界面会静默卡到兜底超时（最长 15min）。
   : ['extract-job', 'platform-apply', 'visual-collect', 'collect-control', 'webview-command', 'page-read', 'page-status', 'prefill-greeting', 'ui-eval',
      'spa-back', 'spa-forward', 'force-resize'];

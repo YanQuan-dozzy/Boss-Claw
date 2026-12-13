@@ -18,8 +18,8 @@ export const GREETING_MAX_RETRY = 3;
 /** 归一化截断上限（比常规硬上限更紧）：用于多来源文本合并等需要更保守的场景（normalizeGreetingText）。 */
 export const GREETING_NORMALIZE_MAX_CHARS = 160;
 /**
- * 提示词统一引用口径（P6-06）：供各提示词插值，避免「提示词写的字数与校验字数互相拆台」。
- * 统一口径 = 全文 120-250 字（建议约 150 字）；上限 250 为硬上限（2026-10-04 用户拍板，此前被误收敛为 200）。
+ * 提示词统一引用口径：供各提示词插值，避免「提示词写的字数与校验字数互相拆台」。
+ * 统一口径 = 全文 120-250 字（建议约 150 字）；上限 250 为硬上限（用户拍板，此前被误收敛为 200）。
  * 需要同步的位置：prompts.ts / skills.ts / jobAssistant.ts / 5 个 SKILL.md。
  */
 export const GREETING_LENGTH_RULE = `全文 ${GREETING_MIN_CHARS}-${GREETING_MAX_CHARS} 字（含标点，建议约 ${GREETING_TARGET_CHARS} 字），单行不换行`;
@@ -57,7 +57,7 @@ export function clampGreetingText(text: string, maxChars: number = GREETING_MAX_
 }
 
 export function normalizeGreetingText(text: string): string {
-  // P6-06：具名归一化上限（比常规截断更紧，语义见 GREETING_NORMALIZE_MAX_CHARS）
+  // 具名归一化上限（比常规截断更紧，语义见 GREETING_NORMALIZE_MAX_CHARS）
   return clampGreetingText(text, GREETING_NORMALIZE_MAX_CHARS);
 }
 
@@ -91,10 +91,17 @@ const REPLY_DECISION_SPEC = `【任务】阅读聊天记录（从早到晚，最
 reply 正文的固定策略：
 - 像真人手机聊天：口语化、15-40 字、一次一句话、不换行；不用「您好」「很高兴」等套话，绝不承认或暗示自己是 AI。
 - 严格衔接聊天记录的上下文：HR 已经说过的事不要重复问，我方已经回答过的问题不要重复回答，不要每次都重新自我介绍。
-- HR 最新一条是系统提示、表情或无实质内容时，reply 留空字符串。`;
+- HR 最新一条是系统提示、表情或无实质内容时，reply 留空字符串。
+
+情商规则（与「不虚构」同级，违反会被人为拦下重写）：
+- 先接情绪再说事实：HR 表达顾虑/抱歉/催促时，第一句先回应他的情绪或处境，再给信息，不要直接甩履历。
+- 回答必须落在**简历或聊天里真实存在的名称或数字**上（项目名、公司名、技术栈、年限、量级），不写「丰富的经验」「相关能力」这类空话。
+- 被拒绝或被质疑时不争辩：可以表达遗憾、问一句是否可以保持联系，但绝不反驳对方的判断、不纠缠、不追问理由超过一句。
+- 不重复自我介绍：聊天记录里我方已经说过「我是/我叫/本人」之后，后续回复不再重复身份，直接回答当前问题。
+- 不打听与求职无关的私人信息，不使用感叹号堆叠，不发送超过两句话。`;
 
 // 未提供「沟通信息」时拒绝的「承诺/安排」类表述（薪资、面试/到岗时间等）
-// 审查 H-10：下沉为共享导出，供定制简历（求职信 coverLetter）等链路复用同一张承诺词表。
+// 下沉为共享导出，供定制简历（求职信 coverLetter）等链路复用同一张承诺词表。
 export const FABRICATED_COMMIT = /薪资.{0,8}(要求|期望|多少|是|给)|期望薪资|实习工资|可到岗|现在(就)?入职|到岗时间|随时到岗|面试时间|可以面试|安排面试/;
 
 /** 文本是否含「无依据的承诺/安排」表述（薪资 / 到岗时间 / 面试时间等） */
@@ -110,6 +117,32 @@ function isAcceptableReply(text: string, allowInfo = false): boolean {
   // 只有用户填写了「沟通信息」时，才允许回复引用薪资/面试/到岗等安排（否则视为 AI 自行承诺）
   if (!allowInfo && FABRICATED_COMMIT.test(raw)) return false;
   return true;
+}
+
+/**
+ * 发送前情商自检（可判定的红线，不做风格打分）：
+ *   ① 与 HR 争辩的口吻 —— 被质疑/被拒时最容易犯，且必然扣分；
+ *   ② 重复自我介绍 —— 聊天里我方已经说过「我是/我叫/本人」，回复又从头介绍一遍。
+ * 只拦这两类**确定性错误**；语气好坏交给提示词，不在这里做主观判定。
+ */
+export const REPLY_ARGUE_PATTERN = /您(可能)?误解|您错了|并不是这样|其实我(才|更)|我觉得您(说|理解)错了|您没看懂/;
+export const REPLY_SELF_INTRO_PATTERN = /我是|我叫|本人|自我介绍一下/;
+
+export function checkReplyEtiquette(
+  text: string,
+  opts: { history?: { fromHr: boolean; text: string }[] } = {},
+): { ok: boolean; reason?: string } {
+  const t = String(text || '');
+  if (!t.trim()) return { ok: true };
+  if (REPLY_ARGUE_PATTERN.test(t)) return { ok: false, reason: '与 HR 争辩的口吻（被质疑/被拒也不争论）' };
+  const ours = (opts.history || [])
+    .filter((m) => m && m.fromHr === false)
+    .map((m) => String(m.text || ''))
+    .join(' ');
+  if (ours && REPLY_SELF_INTRO_PATTERN.test(ours) && REPLY_SELF_INTRO_PATTERN.test(t)) {
+    return { ok: false, reason: '重复自我介绍（聊天里已经说过）' };
+  }
+  return { ok: true };
 }
 
 function buildLocalReply(jobTitle: string): string {
@@ -266,6 +299,11 @@ ${REPLY_DECISION_SPEC}`;
     // 提供了「沟通信息」时才允许回复引用其中的薪资/面试/到岗等安排（否则仅用简历事实）
     if (!isAcceptableReply(decision.reply, Boolean(comm))) {
       return localResult('AI 回复未通过求职者口吻/承诺校验，已回退为通用回复。');
+    }
+    // 情商自检（与口吻校验同层、同位置）：只拦确定性错误，失败则回退通用回复而不是硬发
+    const etiquette = checkReplyEtiquette(decision.reply, { history });
+    if (!etiquette.ok) {
+      return localResult(`AI 回复未通过情商自检（${etiquette.reason}），已回退为通用回复。`);
     }
     return { text: decision.reply, method: 'ai', outcome: decision.outcome, sendResume: decision.sendResume, interview: decision.interview };
   } catch (error: any) {

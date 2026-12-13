@@ -1,6 +1,6 @@
 // BossClaw 内置浏览器封装（多标签版）：<webview> 标签栏，默认加载 BOSS 直聘。
 //
-// 相比旧版的关键修复（2026-08-16）：
+// 相比旧版的关键修复：
 //   1. 前进/后退/刷新按钮：状态由 webview preload 的 SPA 历史栈经 'nav' 消息实时上报，
 //      canGoBack/canGoForward 基于真实索引；按钮经 preload 调 history.back/forward，
 //      兼容 BOSS 这类 pushState 单页应用（原生 webview.goBack 在 SPA 内无效）。
@@ -12,7 +12,7 @@
 //   4. 多标签：main 标签永存（采集页），detail 标签为沟通详情页（自动开/自动关）。
 //      多标签堆叠采用 visibility:hidden + z-index（CSS .browser-pane），
 //      禁止 display:none（会销毁 webContents，导致 IPC 监听器失效）。
-//   5. 加载状态遮罩（2026-08-28）：每个标签独立维护 loading 状态，
+//   5. 加载状态遮罩：每个标签独立维护 loading 状态，
 //      初始加载期间显示 spinner 覆盖层，防止用户在 webview 未完全就绪时误操作；
 //      did-stop-loading 后进入淡出动画再移除，避免闪烁。
 //      同时修复 webview CSS display:block（Electron webview 不能使用 flex），
@@ -146,7 +146,7 @@ export interface WebviewApi {
   pageStatus: (tabId?: string) => Promise<any>;
   /**
    * 只读读取当前页面正文（preload 的 page-read：URL / 标题 / bodyText 前 12k / 列表卡摘要）。
-   * 企业工商信息（P1-5 A 层）用它取公司主页正文，解析放在渲染层（companyProfile.ts）——
+   * 企业工商信息（A 层）用它取公司主页正文，解析放在渲染层（companyProfile.ts）——
    * 这样解析逻辑能离线回归，而 preload 里的代码没法单测。不滚动、不点击、不改页面。
    */
   readPage: (tabId?: string) => Promise<any>;
@@ -251,7 +251,7 @@ function BrowserViewImpl({ defaultPlatform = 'boss', onNavigate, onJoinTask, onJ
   // 所有“隐藏遮罩”的定时器到期后先校验序号——期间若发生新导航（序号变化）
   // 则该定时器自动失效，避免旧导航残留的定时器误清新导航的 loading 态（遮罩提前消失/闪烁）。
   const loadSeqRef = useRef<Record<string, number>>({});
-  // 遮罩定时器统一登记 + 卸载清理（审查 #92）：原实现每个导航排的 setTimeout 既不记录也不清理，
+  // 遮罩定时器统一登记 + 卸载清理：原实现每个导航排的 setTimeout 既不记录也不清理，
   // 卸载后仍会触发 setState（浪费 + 潜在告警），长会话里还会积累大量已失效的定时器。
   const overlayTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const trackTimeout = useCallback((fn: () => void, ms: number) => {
@@ -298,7 +298,7 @@ function BrowserViewImpl({ defaultPlatform = 'boss', onNavigate, onJoinTask, onJ
   const loadingCtlRef = useRef({ markLoading, hideLoading, scheduleHide });
   loadingCtlRef.current = { markLoading, hideLoading, scheduleHide };
 
-  // 挂载标记（审查 #91）：投递前就绪探测循环（最长 ~25s、每 300ms 一轮）必须在卸载/关标签后立即退出，
+  // 挂载标记：投递前就绪探测循环（最长 ~25s、每 300ms 一轮）必须在卸载/关标签后立即退出，
   // 否则切页后仍在后台空转、并对已卸载组件写状态。
   const aliveRef = useRef(true);
   useEffect(() => () => { aliveRef.current = false; }, []);
@@ -440,7 +440,7 @@ function BrowserViewImpl({ defaultPlatform = 'boss', onNavigate, onJoinTask, onJ
 
   // ===== 注册 webview 元素 + 绑定事件监听 =====
   // 关键：事件回调一律**在触发时**读 `callbacksRef.current`，绝不在此处一次性捕获成常量。
-  // 铁律（2026-10-01 修复）：`ref={tabRef(t.id)}` 改成「身份稳定 ref 回调」后（见下方 tabRef 注释），
+  // 铁律：`ref={tabRef(t.id)}` 改成「身份稳定 ref 回调」后（见下方 tabRef 注释），
   // handleRegister 对每个标签**一辈子只跑一次**，此时把 `callbacksRef.current` 存进 `const cb` 就等于
   // 把「注册那一刻的 onApplyStage 闭包」永久冻结：其闭包里的 Workbench `activeId` 会一直停在旧值
   // （首个岗位常为 null）→ `handleApplyStage` 开头的 `if (!activeId || !active) return` 把**整个岗位
@@ -448,7 +448,7 @@ function BrowserViewImpl({ defaultPlatform = 'boss', onNavigate, onJoinTask, onJ
   // 「DOM 沟通投递超时（55s）」并把岗位标成失败（=「能正常投递，但不能变成已投递」）。
   const handleRegister = useCallback((tabId: string, el: any) => {
     if (!el) {
-      // P20：元素卸载/null 时同步清理注册态，避免同 tabId 重建时「新元素不绑监听 + 旧元素残留」致 IPC 静默失效
+      // 元素卸载/null 时同步清理注册态，避免同 tabId 重建时「新元素不绑监听 + 旧元素残留」致 IPC 静默失效
       delete webviewEls.current[tabId];
       delete preloadReady.current[tabId];
       delete registeredTabs.current[tabId];
@@ -671,7 +671,7 @@ function BrowserViewImpl({ defaultPlatform = 'boss', onNavigate, onJoinTask, onJ
   //   宿主轮询 25s 后误判「详情页加载超时」（页面其实 2s 内就已可用）；
   //   ② 每次重渲染重绑一整套 webview 事件监听 → 监听器持续累积。
   // 修复：Map 缓存「同一 tabId 恒返回同一个函数引用」，React 便不再做 detach/attach。
-  // ⚠️ 与本修复**强绑定**的铁律（2026-10-01 踩过，非 BOSS 链路改动引入、却让 BOSS 工作台投递全废）：
+  // ⚠️ 与本修复**强绑定**的铁律（踩过，非 BOSS 链路改动引入、却让 BOSS 工作台投递全废）：
   //   ref 一旦「身份稳定」，handleRegister 对每个标签就只跑一次，**任何在 handleRegister 内部
   //   把 `callbacksRef.current` 存成常量（`const cb = ...`）的写法都会把回调永久冻结**。
   //   被冻结的 onApplyStage 闭包里的 Workbench `activeId` 会停在旧值（首个岗位常为 null），
@@ -905,10 +905,34 @@ function BrowserViewImpl({ defaultPlatform = 'boss', onNavigate, onJoinTask, onJ
     return tabsRef.current.filter((t) => t.kind === 'detail').map((t) => t.id);
   }, []);
 
+  /**
+   * `boss-api` 通道的**目标标签**选择（唯一入口，禁止再写 `tabsRef.current[0]` 兜底）。
+   *
+   * 为什么不能默认「第一个标签」：该通道在 preload 里用**相对路径**请求 BOSS 官方 wapi
+   * （`fetch('/wapi/zpgeek/…')`），相对路径按**标签自身的 origin** 解析 —— 落到智联 / 猎聘 /
+   * 前程无忧标签上会打到这些域名的同名路径，只能得到 404 / HTML，上层看到的永远是
+   * 「岗位列表获取失败」，无法归因为「选错标签」（issue #30）。
+   *
+   * 优先级：显式 tabId → BOSS 主标签 → 任一 BOSS 标签 → 主标签 → 首个标签（存量兜底）。
+   */
+  const bossApiTabId = useCallback((tabId?: string): string => {
+    if (tabId) return tabId;
+    const list = tabsRef.current;
+    const isBoss = (t: { url: string }) => resolvePlatform(t.url) === 'boss';
+    const pick =
+      list.find((t) => t.kind === 'main' && isBoss(t)) ||
+      list.find(isBoss) ||
+      list.find((t) => t.kind === 'main') ||
+      list[0];
+    return pick?.id || '';
+  }, []);
+
   // ===== BOSS 官方 API（promise 化）=====
   const bossApi = useCallback((action: string, params: Record<string, any> = {}, tabId?: string): Promise<any> => {
+    const tabIdToUse = bossApiTabId(tabId);
+    // 无标签时立即回错：旧实现会把请求发往空 id 再白等 16s 超时，用户/agent 都看不出真实原因
+    if (!tabIdToUse) return Promise.resolve({ error: '无可用标签页（请先在内置浏览器打开 BOSS 页面）' });
     return new Promise((resolve) => {
-      const tabIdToUse = tabId || tabsRef.current[0]?.id || '';
       const seq = String((seqRef.current += 1));
       const timer = setTimeout(() => {
         if (apiResolvers.current.has(seq)) {
@@ -921,7 +945,7 @@ function BrowserViewImpl({ defaultPlatform = 'boss', onNavigate, onJoinTask, onJ
       apiResolvers.current.set(seq, (payload: any) => { clearTimeout(timer); apiTimers.current.delete(seq); resolve(payload); });
       sendInTab(tabIdToUse, 'boss-api', { seq, action, params });
     });
-  }, [sendInTab]);
+  }, [sendInTab, bossApiTabId]);
 
   // ===== 控制桥所需：webview 只读探索 / 半自动预填 / 全自动投递（经 browserRegistry 暴露给 controlRuntime）=====
   // 与 bossApi 相同的 seq 关联回执：由 preload 在 page-read/prefill-greeting 通道回传结果。
@@ -1088,7 +1112,20 @@ function BrowserViewImpl({ defaultPlatform = 'boss', onNavigate, onJoinTask, onJ
         const id = tabId || tabsRef.current.find((t) => t.kind === 'main')?.id || activeIdRef.current || '';
         if (id) loadURLInTab(id, url);
       },
-      joblist: (q, city, page, pageSize) => bossApi('joblist', { query: q, city, page, pageSize }),
+      joblist: (q, city, page, pageSize, platform) => {
+        // 平台路由：`joblist` 只有 BOSS 官方 wapi 一种实现（preload 用相对路径打 /wapi/zpgeek/…，
+        // 按标签 origin 解析）。非 BOSS 平台**当场回错**，绝不静默发到别的平台标签 ——
+        // 打到智联 / 猎聘 origin 只会得到 404 / HTML，上层只能看到「获取失败」（issue #30）。
+        if (platform && platform !== 'boss') {
+          return Promise.resolve({
+            error:
+              `browserSearch 仅支持 BOSS 官方 joblist 接口；` +
+              `${PLATFORM_META[platform]?.label || platform} 没有同源列表接口，` +
+              '多平台岗位请在内置浏览器按平台标签走「可视化采集」',
+          });
+        }
+        return bossApi('joblist', { query: q, city, page, pageSize });
+      },
       jobCard: (jid) => bossApi('jobCard', { encryptJobId: jid }),
       readPage,
       domDump: runDomDump,
@@ -1294,7 +1331,7 @@ function BrowserViewImpl({ defaultPlatform = 'boss', onNavigate, onJoinTask, onJ
                 // backgroundThrottling=no：工作台切到其它模块时隐藏但保持挂载，
                 // 禁用 Chromium 后台节流，保证采集/投递的 guest 页 setTimeout/rAF 全速运行
                 //
-                // ⚠️ sandbox=no 为**硬约束，不可改为 yes**（审查 H-13 已评估）：
+                // ⚠️ sandbox=no 为**硬约束，不可改为 yes**（已评估）：
                 //   electron/preload/webview.cjs 依赖本地 `require('./platform-adapters.cjs')` /
                 //   `require('./humanize.cjs')`；沙箱化 preload 只允许 `require('electron')`，
                 //   本地相对 require 会被禁 → 采集/投递 preload 全废。

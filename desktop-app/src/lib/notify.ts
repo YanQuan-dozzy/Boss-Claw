@@ -19,14 +19,34 @@ export function systemNotifyEnabled(): boolean {
   return useSettingsStore.getState().config.systemNotify !== false;
 }
 
-/** 发一条系统通知；未开启 / 环境不支持时静默返回 false。
- *  clickAction：通知点击后的渲染层动作（经主进程 jc:notify-action 回传），如跳转跟聊页并高亮会话。 */
-export function notifySystem(title: string, body: string, clickAction?: { kind: string; conversation?: string }): boolean {
-  if (!systemNotifyEnabled()) return false;
+// ===== 免打扰时段 =====
+// 判定逻辑在 lib/quietHours.ts（纯函数、可离线回归）：时段内普通通知只累积不弹，
+// 结束后合并成一条摘要；风控 / 首次投递验收标 urgent 直接穿透。
+import { quietWindow, parseHm } from './quietHours';
+export { quietWindow, parseHm };
+
+/** 静默期内累积的通知（重启即清，不持久化：这些只是「还没来得及说的事」） */
+const quietQueue: { title: string; body: string; clickAction?: { kind: string; conversation?: string } }[] = [];
+let quietTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 把静默期累积的通知合并成一条摘要发出去（幂等；由定时器或设置变更触发） */
+export function flushQuietNotifications(): number {
+  if (quietTimer) { clearTimeout(quietTimer); quietTimer = null; }
+  if (!quietQueue.length) return 0;
+  const items = quietQueue.splice(0, quietQueue.length);
+  const head = items[0];
+  const title = items.length === 1 ? head.title : `免打扰期间有 ${items.length} 条提醒`;
+  const body = items.length === 1
+    ? head.body
+    : items.slice(0, 5).map((i) => `· ${i.title}`).join('\n') + (items.length > 5 ? `\n…另有 ${items.length - 5} 条` : '');
+  sendNow(title, body, head.clickAction);
+  return items.length;
+}
+
+function sendNow(title: string, body: string, clickAction?: { kind: string; conversation?: string }): boolean {
   const api = typeof window !== 'undefined' ? window.electron : undefined;
   if (!api?.notify) return false;
   try {
-    // 主进程返回值（ok / skipped）只用于排查，不影响调用方逻辑
     void api.notify({ title, body, clickAction }).catch(() => {});
     return true;
   } catch {
@@ -34,12 +54,43 @@ export function notifySystem(title: string, body: string, clickAction?: { kind: 
   }
 }
 
+/**
+ * 发一条系统通知；未开启 / 环境不支持时静默返回 false。
+ *  clickAction：通知点击后的渲染层动作（经主进程 jc:notify-action 回传），如跳转跟聊页并高亮会话。
+ *  urgent：必须现在处理（风控 / 首次验收），穿透免打扰；其余在静默期内只累积。
+ */
+export function notifySystem(
+  title: string,
+  body: string,
+  clickAction?: { kind: string; conversation?: string },
+  opts: { urgent?: boolean } = {},
+): boolean {
+  if (!systemNotifyEnabled()) return false;
+  const api = typeof window !== 'undefined' ? window.electron : undefined;
+  if (!api?.notify) return false;
+  if (!opts.urgent) {
+    const q = quietWindow(useSettingsStore.getState().config);
+    if (q.active) {
+      quietQueue.push({ title, body, clickAction });
+      // 到期自动合并推送：否则「静默期结束」这件事没有触发源，累积的通知会一直躺着
+      if (!quietTimer && q.endAt) {
+        const delay = Math.max(1000, Math.min(q.endAt - Date.now(), 12 * 60 * 60 * 1000));
+        quietTimer = setTimeout(() => { quietTimer = null; flushQuietNotifications(); }, delay);
+      }
+      return false;
+    }
+  }
+  return sendNow(title, body, clickAction);
+}
+
 /** 首次投递成功后暂停验收 —— 用户必须回来看气泡与附件，是最高优先级的通知 */
 export function notifyValidationPaused(jobTitle?: string): void {
   const job = String(jobTitle || '').trim();
   notifySystem(
     '首次投递已发出，等待你核对',
-    (job ? `岗位：${job}\n` : '') + '请在界面确认聊天对象、文字气泡与附件是否一致，再继续投递。'
+    (job ? `岗位：${job}\n` : '') + '请在界面确认聊天对象、文字气泡与附件是否一致，再继续投递。',
+    undefined,
+    { urgent: true },
   );
 }
 
@@ -48,7 +99,9 @@ export function notifyRiskPaused(code: string | number, detail?: string): void {
   const tail = String(detail || '').trim();
   notifySystem(
     `已自动停止投递（风控 ${code}）`,
-    (tail ? tail + '\n' : '') + '这是平台侧的账号或行为校验，请手动处理后再继续；应用不会尝试绕过。'
+    (tail ? tail + '\n' : '') + '这是平台侧的账号或行为校验，请手动处理后再继续；应用不会尝试绕过。',
+    undefined,
+    { urgent: true },
   );
 }
 
@@ -57,7 +110,7 @@ export function notifyScheduleEvent(title: string, summary: string): void {
   notifySystem(title, summary);
 }
 
-// ===== HR 回复提醒（P1-4）=====
+// ===== HR 回复提醒 =====
 // AI 跟聊会自动回复 HR 消息，用户完全不知道「HR 回了什么」——这是通知基建最该补的洞。
 // 口径：
 //   · 只在「检测到 HR 新消息」的收口点提醒（批量链路 aiReplyAndSend / 常驻监听 watchCycle），

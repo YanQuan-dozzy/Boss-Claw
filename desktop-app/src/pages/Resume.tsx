@@ -52,11 +52,11 @@ import { normalizeStringList } from '@/lib/bossclaw/helpers';
 import { desensitizeResumeText } from '@/lib/bossclaw/resumeDesensitize';
 import { drawResumeImage } from '@/lib/bossclaw/resumeToImage';
 import { polishResumeWithAI } from '@/lib/bossclaw/resumeAI';
-// 简历独立体检（P1-3）：纯本地规则，零 Token；关键词层复用 resumeMatch 的同一套口径
+// 简历独立体检：纯本地规则，零 Token；关键词层复用 resumeMatch 的同一套口径
 import { runResumeCheckup, type ResumeCheckup, type IssueLevel } from '@/lib/bossclaw/resumeCheckup';
-// 个人故事库（P1-5）：STAR 素材沉淀，来源必须逐字可追溯
+// 个人故事库：STAR 素材沉淀，来源必须逐字可追溯
 import StoryBankPanel from '@/components/StoryBankPanel';
-// 面试补强方向（P1-5 回流一）：把跨场次重复出现的漏答点翻成「简历该补哪一类事实」
+// 面试补强方向（回流一）：把跨场次重复出现的漏答点翻成「简历该补哪一类事实」
 import InterviewFeedbackPanel from '@/components/InterviewFeedbackPanel';
 import { bridgeParseResume } from '@/lib/bridgeClient';
 import type { JobMeta, ProfileDraft } from '@/lib/bossclaw/types';
@@ -149,7 +149,7 @@ export default function Resume() {
   const [previewMeta, setPreviewMeta] = useState<{ method: string; warning?: string } | null>(null);
   const [greetingBusy, setGreetingBusy] = useState(false);
   const [customPrompt, setCustomPrompt] = useState(storeGreetingPrompt || DEFAULT_ANALYZE_GREETING_INSTRUCTIONS);
-  // 简历独立体检（P1-3）：JD 可空（空 → 只做结构与 ATS 体检）
+  // 简历独立体检：JD 可空（空 → 只做结构与 ATS 体检）
   const [checkupJd, setCheckupJd] = useState('');
   const [checkup, setCheckup] = useState<ResumeCheckup | null>(null);
   const [testJobTitle, setTestJobTitle] = useState('全栈开发实习生');
@@ -264,7 +264,7 @@ export default function Resume() {
   // 外部（如 agent 经 MCP dataSetResume 写过简历）更新 store 后，同步到本地输入框 state，
   // 否则输入框仍显示旧原文。用户手动输入时 store 不变，不会打断编辑。
   //
-  // 审查 #16：原实现无条件 `setText(resumeText)` —— 只要 store 侧发生变化（外部写入、导入简历、
+  // 原实现无条件 `setText(resumeText)` —— 只要 store 侧发生变化（外部写入、导入简历、
   // 清空数据后重建），**用户正在编辑、尚未保存的文本会被静默覆盖**。现只在「本地无未保存编辑」时
   // 才用外部值刷新输入框；有未保存编辑时保留用户输入（保存时以本页内容为准），避免丢字。
   const lastSyncedTextRef = useRef(resumeText);

@@ -5,9 +5,12 @@
 //   - 隐身发送（friend/add.json + 页面点击兜底）
 //   - 扫码登录（可见窗口）
 // 安全不变量与 Boss-claw 其余投递链路一致：code 36/32 立即停止、交人工处理。
+// 窗口后台化开关：camoufoxCall 随每次请求下发 background 标志——
+// 桥是常驻进程、env 只读一次，请求级下发才能让设置页开关立即生效。
+import { useSettingsStore } from '@/store/useSettingsStore';
 
 /**
- * 单次搜索页数上限（issue #7 P2）。
+ * 单次搜索页数上限（issue #7）。
  *
  * 与 Python 侧 `camoufox_server.py` 的 `DEFAULT_MAX_SEARCH_PAGES` 同源，
  * 服务端还会用 `BOSCLAW_MAX_SEARCH_PAGES` 环境变量覆盖（1~20）。
@@ -69,6 +72,8 @@ export interface CamoufoxJob {
   welfare?: string[];
   /** 岗位发布时间（“今日更新 / N天前更新”等，BOSS 采集新鲜度排序与僵尸岗位过滤的数据源） */
   publishTime?: string;
+  /** HR 活跃度（“今日活跃 / 3日内活跃”等；隐身采集由 card.json 的 activeTimeDesc 回填） */
+  hrActive?: string;
   description: string;
   recruiterName: string;
   bossTitle: string;
@@ -143,7 +148,7 @@ export interface CamoufoxLoginResult {
   error?: string;
 }
 
-export type CamoufoxAction = 'search' | 'send' | 'chat' | 'chatWatch' | 'login' | 'logout' | 'clear' | 'platforms' | 'progress';
+export type CamoufoxAction = 'search' | 'send' | 'chat' | 'chatWatch' | 'login' | 'logout' | 'view' | 'clear' | 'platforms' | 'progress';
 
 // ===== 常驻「AI 跟聊」会话监听（/chat-watch）=====
 // 单一常驻浏览器停在 BOSS 会话页：scan 读会话列表 → open 切会话读聊天记录 → send 回复。
@@ -233,7 +238,13 @@ export async function camoufoxCall<T = any>(action: CamoufoxAction, payload?: Re
   }
   CAMOUFOX_IN_FLIGHT.add(key);
   try {
-    const r = await window.electron?.camoufoxCall?.(action, payload || {});
+    // 窗口后台化开关随每次请求下发：桥常驻、env 只读一次，
+    // 请求级下发才能「设置改了立即生效」。显式传了 background 的调用（view/login）不被覆盖。
+    const merged = { ...(payload || {}) };
+    if (merged.background === undefined) {
+      merged.background = useSettingsStore.getState().config.camoufox?.backgroundMode !== 'visible';
+    }
+    const r = await window.electron?.camoufoxCall?.(action, merged);
     return (r as T) ?? ({ ok: false, error: '主进程未暴露 camoufox 接口' } as T);
   } finally {
     CAMOUFOX_IN_FLIGHT.delete(key);
@@ -279,8 +290,24 @@ export function camoufoxSearch(
 }
 
 /** 隐身发送招呼语 */
-export function camoufoxSend(jobId: string, greeting: string, os?: string): Promise<CamoufoxSendResult> {
-  return camoufoxCall<CamoufoxSendResult>('send', { jobId, greeting, os: os || undefined });
+export function camoufoxSend(
+  jobId: string,
+  greeting: string,
+  os?: string,
+  opts?: { platform?: string; url?: string; company?: string; recruiterName?: string; jobTitle?: string },
+): Promise<CamoufoxSendResult> {
+  // 非 BOSS 平台走 Python `platforms.deliver`，必须带岗位上下文（缺 url 会被服务端拒绝）；
+  // BOSS 只认 jobId（encryptJobId），多传字段无害。
+  return camoufoxCall<CamoufoxSendResult>('send', {
+    jobId,
+    greeting,
+    os: os || undefined,
+    platform: opts?.platform || 'boss',
+    url: opts?.url || '',
+    company: opts?.company || '',
+    recruiterName: opts?.recruiterName || '',
+    jobTitle: opts?.jobTitle || '',
+  });
 }
 
 export interface CamoufoxResumeImageInput {
@@ -350,6 +377,16 @@ export function camoufoxLogout(platform: string = 'boss'): Promise<{ ok: boolean
   return camoufoxCall('logout', { platform });
 }
 
+/** 隐身查看任意岗位/页面 URL：用隐身浏览器登录态打开（可见窗口，等用户关窗），
+ *  解决「打开岗位走系统浏览器要求重复登录」。阻塞至窗口关闭（桥内 5 分钟兜底）。 */
+export function camoufoxView(
+  url: string,
+  platform: string = 'boss',
+  os?: string,
+): Promise<{ ok: boolean; viewed?: boolean; message?: string; error?: string }> {
+  return camoufoxCall('view', { url, platform, os: os || undefined, background: false });
+}
+
 /** 停止 Camoufox 桥（释放资源） */
 export function camoufoxStop(): void {
   window.electron?.camoufoxStop?.();
@@ -372,6 +409,17 @@ export async function camoufoxRestart(platform: string = 'boss'): Promise<Camouf
 /** 检查是否已启用 Camoufox 引擎（设置开关） */
 export function camoufoxEnabled(config: { camoufox?: { enabled?: boolean } } | undefined | null): boolean {
   return Boolean(config?.camoufox?.enabled);
+}
+
+/**
+ * 判断引擎不可用消息是否属于**永久性**条件（重启无法解决）：
+ * 未检测到 Python / 内核未就绪未下载 / 依赖安装中。这类失败重试 3 轮只会白等 24s+
+ * 并报误导性的「多次重启失败」（实测：内核从未下载的机器上自动沟通必走此路径）。
+ * 与之相对：无消息的传输层错误是瞬态的，仍交给自愈重启。
+ */
+export function isPermanentCamoufoxFailure(message?: string | null): boolean {
+  const m = String(message || '');
+  return /未检测到\s*Python|隐身引擎未就绪|暂未下载|未安装|安装中/.test(m);
 }
 
 /** 检查 Camoufox 搜索结果的错误码是否属于「立即停止」级风控（P11：36/32/35 统一停止交人工） */

@@ -41,7 +41,7 @@ export const LogConsole = memo<LogConsoleProps>(function LogConsole({
     return distanceToBottom <= 15;
   };
 
-  // P5-04：程序性滚动标记——smooth 动画会产生中间帧 scroll 事件，
+  // 程序性滚动标记——smooth 动画会产生中间帧 scroll 事件，
   // 若只按「距离底部」判定会把刚点下的「回到最新」重新置回 userScrolled=true（按钮闪烁 2~3 次）；
   // 标记期间静默忽略滚动事件，到底后才解除。
   const programmaticScrollRef = useRef(false);
@@ -119,7 +119,7 @@ export const LogConsole = memo<LogConsoleProps>(function LogConsole({
           </div>
         ) : (
           filteredLogs.map((item, idx) => (
-            // 优先用调用方给的稳定 id（审查 #96：窗口下标作 key 会让 memo 化的 LogItem 全量重挂载）
+            // 优先用调用方给的稳定 id（窗口下标作 key 会让 memo 化的 LogItem 全量重挂载）
             <LogItem key={item.id || `${item.time}-${idx}`} log={item} />
           ))
         )}

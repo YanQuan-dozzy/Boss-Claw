@@ -83,7 +83,7 @@ export const useScheduleStore = create<ScheduleState>()(
     {
       name: 'bossclaw-schedule',
       storage: createSafePersistStorage(),
-      // 审查 #7：`collectRequest` 是「待执行的瞬时请求」（调度器置位、常驻工作台消费后清除），
+      // `collectRequest` 是「待执行的瞬时请求」（调度器置位、常驻工作台消费后清除），
       // 不是可恢复状态 —— 进程若在消费前退出，落盘会让下次启动时工作台挂载 effect 读到并执行，
       // 变成**非用户预期的开机自动采集**（真实网络动作，进入风控口径）。
       // 故只持久化定时任务表 entries，请求永远以 null 冷启动。

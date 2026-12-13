@@ -41,7 +41,7 @@ export const runtimeTools = [
         exePath = String(args.exe).trim();
         cwd = path.dirname(exePath);
         mode = 'installed';
-        // 审查 2026-10-21 B-9：exe 是 agent 可填的自由参数，直接 spawn 等于把 MCP 变成
+        // exe 是 agent 可填的自由参数，直接 spawn 等于把 MCP 变成
         // 「任意可执行文件启动器」。与 procs.mjs 对「杀进程」的克制口径对齐：只允许
         // BossClaw.exe / electron.exe —— 其余一律拒绝，并给出可操作提示。
         if (!/^(BossClaw|electron)(\.exe)?$/i.test(path.basename(exePath))) {
@@ -92,7 +92,7 @@ export const runtimeTools = [
           : ['.', ...(args.dev ? ['--dev'] : []), ...(args.noGpu ? ['--no-sandbox'] : []), ...(args.extraArgs || [])];
       const { pid, cmd, child } = spawnDetached(exePath, argv, { cwd, env });
 
-      // 审查 #20：先确认 spawn 真的成功（ENOENT/EPERM 只在异步 'error' 事件里体现），
+      // 先确认 spawn 真的成功（ENOENT/EPERM 只在异步 'error' 事件里体现），
       // 否则后续 probePort/日志会对着一个不存在的 pid 忙活，而真正的原因（路径不对/无权限）被吞掉。
       const spawned = await waitForSpawn(child);
       if (!spawned.ok) {

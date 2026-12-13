@@ -1,8 +1,7 @@
-// 本地数据文件载荷（issue #10 / docs/存储迁移方案.md）
+// 本地数据文件载荷（issue #10）
 // 渲染侧序列化后交给主进程 <userData>/queue/，主进程只校验结构、不解释业务字段。
 // 文件本身是自描述的：出问题时用户可直接打开看，也能据此手工核对。
 //
-// P3（2026-11-17）：
 //   · 队列改为 per-item（items/<sha1(id)>.json）+ index.json，日常写入只提交变化条目；
 //   · resumeText / resumeFileName / imageResumes 一并迁出 localStorage（resume.json）。
 // 因此 v2 载荷同时承载「全量快照」（导入/备份/迁移）与「增量补丁」（日常自动保存）。

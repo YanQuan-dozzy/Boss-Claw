@@ -82,7 +82,7 @@ export interface SpeechPackInfoAsr extends SpeechPackInfo {}
 export interface SpeechPackInfoClone extends SpeechPackInfo {}
 
 /**
- * 克隆音色（P4-B）。
+ * 克隆音色。
  * `engine` 固定 zipvoice；`refText` 是录参考音频时读的那句固定文本——
  * 不能省：ZipVoice 需要「参考音频 + 与它逐字对应的文本」才能对齐音素。
  */

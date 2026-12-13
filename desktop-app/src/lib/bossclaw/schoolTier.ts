@@ -190,7 +190,7 @@ function normalizeSchoolText(raw: string): string {
 }
 
 /**
- * 别名是否可信命中（审查 H-11）。
+ * 别名是否可信命中。
  * 原实现 `scopeForElite.includes(alias)` 为裸子串匹配：2 字简称会被更长的**其它**校名吞掉 ——
  * 「北大」⊂ 东北大学/西北大学/河北大学，「南大」⊂ 西南/云南/海南/中南/暨南大学 →
  * 误判成北大/南大，反而**授权 AI 写出该生并未就读的院校名**（与本模块防幻觉目的相反）。
@@ -240,7 +240,7 @@ export function resolveSchoolTier(education?: string[] | null, resumeText?: stri
     .split('\n')
     .filter((line) => !/大学[\u4e00-\u9fa5]{2,10}学院/.test(line))
     .join('\n');
-  // H-11：别名的「独立成词」判定要基于**未归一化**的原文（归一化会删空格，破坏边界）
+  // 别名的「独立成词」判定要基于**未归一化**的原文（归一化会删空格，破坏边界）
   const rawText = (education && education.length ? education.join('\n') : String(resumeText || '').slice(0, 2000));
   const rawScopeForElite = rawText
     .split('\n')

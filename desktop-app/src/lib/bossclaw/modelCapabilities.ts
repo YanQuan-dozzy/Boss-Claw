@@ -33,6 +33,10 @@ export interface ModelCapability {
   outputModalities: string[];
   /** 是否声明支持工具调用（tool_call / supported_parameters 含 tools） */
   toolCall: boolean;
+  /** 网关声明的思考参数写法（如 "deepseek"）；空串 = 未声明（按通用写法） */
+  thinkingFormat: string;
+  /** 网关声明思考能否关闭；true = 可关（缺省按可关处理） */
+  thinkingCanDisable: boolean;
   /** 网关声明的展示名（display_name / label），缺失则为空串 */
   displayName: string;
 }
@@ -66,13 +70,23 @@ export function parseModelEntry(raw: unknown): ModelCapability | null {
   const id = typeof entry.id === 'string' ? entry.id.trim() : '';
   if (!id) return null;
 
+  // 能力字段可能平铺在条目顶层，也可能嵌在 capabilities 对象里（实测网关：reasoning /
+  // thinkingFormat / thinkingCanDisable / context_length 全在 capabilities 里，顶层只有镜像的
+  // context_length / max_completion_tokens）。漏读嵌套会让网关明明声明 reasoning:true 却被
+  // 解析成 false → 思考开关被禁用。合并口径：**顶层优先，嵌套兜底**（顶层是既有网关形态，
+  // 不改变其行为）。
+  const caps = entry.capabilities && typeof entry.capabilities === 'object' && !Array.isArray(entry.capabilities)
+    ? entry.capabilities as Record<string, unknown>
+    : {};
+  const capField = (k: string): unknown => (entry[k] !== undefined ? entry[k] : caps[k]);
+
   const numOf = (v: unknown): number => {
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
-  const contextWindow = numOf(entry.context_length) || numOf(entry.context_window) || numOf(entry.max_input_tokens);
+  const contextWindow = numOf(capField('context_length')) || numOf(capField('context_window')) || numOf(capField('max_input_tokens'));
 
-  const reasoning = entry.reasoning === true || entry.reasoning === 'true';
+  const reasoning = capField('reasoning') === true || capField('reasoning') === 'true';
 
   const modalList = (v: unknown): string[] => {
     if (v && typeof v === 'object' && Array.isArray((v as { input?: unknown }).input)) {
@@ -81,21 +95,23 @@ export function parseModelEntry(raw: unknown): ModelCapability | null {
     if (Array.isArray(v)) return v.map((x) => String(x)).filter(Boolean);
     return [];
   };
-  const inputModalities = modalList(entry.modalities);
+  const inputModalities = modalList(capField('modalities'));
   // modalities.input 已含输出时（罕见的把 input 塞进 output 的网关）不重复收集
   const outputModalities = (() => {
-    if (entry.modalities && typeof entry.modalities === 'object') {
-      const out = (entry.modalities as { output?: unknown }).output;
+    const m = capField('modalities');
+    if (m && typeof m === 'object') {
+      const out = (m as { output?: unknown }).output;
       if (Array.isArray(out)) return out.map((x) => String(x)).filter(Boolean);
     }
-    if (Array.isArray(entry.output_modalities)) return entry.output_modalities.map((x) => String(x)).filter(Boolean);
+    const om = capField('output_modalities');
+    if (Array.isArray(om)) return om.map((x) => String(x)).filter(Boolean);
     return [];
   })();
 
   // 思考等级：优先字符串数组；supported_reasoning_levels 可能是 [{effort:"low"},...] 的对象数组
   const levels: string[] = [];
   for (const field of REASONING_LEVEL_FIELDS) {
-    const v = entry[field];
+    const v = capField(field);
     if (Array.isArray(v)) {
       for (const item of v) {
         if (typeof item === 'string') {
@@ -109,10 +125,17 @@ export function parseModelEntry(raw: unknown): ModelCapability | null {
     }
   }
 
-  const params = Array.isArray(entry.supported_parameters)
-    ? entry.supported_parameters.map((x) => String(x))
+  const params = Array.isArray(capField('supported_parameters'))
+    ? (capField('supported_parameters') as unknown[]).map((x) => String(x))
     : [];
-  const toolCall = entry.tool_call === true || params.includes('tools') || params.includes('tool_choice');
+  // tool_call（既有写法） / capabilities.tools（实测网关写法） / supported_parameters 含 tools
+  const toolCall = capField('tool_call') === true || capField('tools') === true || params.includes('tools') || params.includes('tool_choice');
+
+  // 网关声明的能力补充字段（只在嵌套 capabilities 形态里见过）：思考参数写法与可否关闭。
+  // thinkingFormat 指导请求侧用哪种开关写法（"deepseek" → DeepSeek 开关写法）；
+  // thinkingCanDisable=false 表示服务侧固定开启（映射 always-on）。缺失时不做猜测。
+  const thinkingFormat = typeof caps.thinkingFormat === 'string' ? caps.thinkingFormat : '';
+  const thinkingCanDisable = caps.thinkingCanDisable === undefined ? true : caps.thinkingCanDisable !== false;
 
   return {
     id,
@@ -122,11 +145,13 @@ export function parseModelEntry(raw: unknown): ModelCapability | null {
     inputModalities,
     outputModalities,
     toolCall,
+    thinkingFormat,
+    thinkingCanDisable,
     displayName:
-      typeof entry.display_name === 'string'
-        ? entry.display_name
-        : typeof entry.label === 'string'
-          ? entry.label
+      typeof capField('display_name') === 'string'
+        ? capField('display_name') as string
+        : typeof capField('label') === 'string'
+          ? capField('label') as string
           : '',
   };
 }

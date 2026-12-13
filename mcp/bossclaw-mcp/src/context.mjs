@@ -133,7 +133,7 @@ export const BOSSCLAW_HOME = path.join(HOME_DIR, '.bossclaw');
 /**
  * 控制桥信息文件的**候选路径**（读取顺序即优先级）。
  *
- * 审查 #66：应用侧 `electron/control-bridge.cjs:117-121` 在 `app.getPath('userData')` 抛错时
+ * 应用侧 `electron/control-bridge.cjs:117-121` 在 `app.getPath('userData')` 抛错时
  * （userData 不可写 / 早期启动 / 权限受限）会把信息文件**改写到 `os.tmpdir()`**，
  * 而 MCP 侧原先只认 `<userData>/control-bridge.json` —— 一旦应用走回退分支，
  * 桥其实**已经在监听**，MCP 却报「控制桥当前不可用」，且提示里的路径指向一个不存在的文件，
@@ -288,7 +288,7 @@ export function spawnDetached(cmd, args = [], opts = {}) {
     shell: false,
     stdio,
   });
-  // 审查 #20：spawn 失败（ENOENT / EPERM / 路径不存在）**不会同步抛出**，而是异步 emit 'error'。
+  // spawn 失败（ENOENT / EPERM / 路径不存在）**不会同步抛出**，而是异步 emit 'error'。
   // 原实现没有任何监听 → 失败被全局 uncaughtException 吞掉，调用方仍拿到一个**无效 pid**，
   // 之后 probePort / killTree 全对着空气操作（症状：「启动成功」但应用一直没起来、且无原因可查）。
   // 这里挂一个兜底监听（并把 child 一并返回，供调用方用 waitForSpawn 精确等待失败）。
@@ -473,7 +473,7 @@ export function getPath(obj, dotted) {
 // ===========================================================================
 
 export async function readControlBridgeInfo() {
-  // 依次尝试候选路径（审查 #66）：应用可能在 userData 不可用时把信息文件写到 tmpdir。
+  // 依次尝试候选路径：应用可能在 userData 不可用时把信息文件写到 tmpdir。
   // 返回首个「文件存在且含 port+token」的条目；都不存在则返回 null。
   for (const file of CONTROL_BRIDGE_FILES) {
     const parsed = await readJsonSafe(file);
@@ -580,7 +580,7 @@ export async function controlCall(method, urlPath, body, timeoutMs) {
     };
   }
   if (info.stale) {
-    // 报出**实际读取到的那份**信息文件（审查 #66）：可能有多个候选路径，报主路径会误导排查。
+    // 报出**实际读取到的那份**信息文件：可能有多个候选路径，报主路径会误导排查。
     return { ok: false, unavailable: true, error: `控制桥记录已失效（pid ${info.pid} 不在运行）：${info.infoFile || CONTROL_BRIDGE_FILE}` };
   }
   return bridgeRequest(info, method, urlPath, body, timeoutMs);

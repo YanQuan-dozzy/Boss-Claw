@@ -68,7 +68,7 @@ import {
 } from '@/lib/bossclaw/mockInterviewInsights';
 import { buildReportMarkdown, reportFileName } from '@/lib/bossclaw/mockInterviewReportMd';
 
-// ===== 题库召回（P3）：本地 BM25 → 候选池拼进同一次出题调用 =====
+// ===== 题库召回：本地 BM25 → 候选池拼进同一次出题调用 =====
 
 interface BankRecallSummary {
   candidates: BankCandidate[];
@@ -366,7 +366,7 @@ export const useMockInterviewStore = create<MockInterviewState>()((set, get) => 
      * 加载「同岗位上一场」的对比。
      * 失败一律静默置空：对比是增强信息，读不到旧场次不该让报告页报错。
      *
-     * 会话守卫（审查 2026-10-21 B-1）：本方法是 fire-and-forget 调用（openSession / finishInterview /
+     * 会话守卫：本方法是 fire-and-forget 调用（openSession / finishInterview
      * 重答后各触发一次），内部要 `await` 多个 IPC。若期间用户切到别的场次，迟到的结果会写进**新场次**的
      * compare —— 报告页显示上一场次的差值，导出 Markdown 时更会把别场的对比结论写进本场报告。
      * 因此每次 set 前都确认「当前会话仍是发起时那一个」，否则直接丢弃。
@@ -408,7 +408,7 @@ export const useMockInterviewStore = create<MockInterviewState>()((set, get) => 
         const listed = await listMockSessions();
         if (!alive()) return;
         const list = listed.ok ? listed.sessions : get().list;
-        // 审查 2026-10-21 B-7：先排除本场，再取最近 3 场，拼上本场正好 4 场。
+        // 先排除本场，再取最近 3 场，拼上本场正好 4 场。
         // 旧实现先 slice(0,4) 再补本场 → 可能是 5 场，与文案「近 4 场」不符（分母悄悄变化）。
         const peer = list
           .filter((e) => e.id !== sid)

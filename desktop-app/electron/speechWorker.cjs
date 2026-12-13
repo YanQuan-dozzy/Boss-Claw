@@ -35,7 +35,7 @@ let tts = null;
 let initKey = '';
 let initInfo = null;
 
-// ASR（P4）：与 TTS 是两个独立实例，各自按自己的 key 惰性加载。
+// ASR：与 TTS 是两个独立实例，各自按自己的 key 惰性加载。
 // 不共用 initKey：用户可能只装「说」不装「听」，也可能装了两包但只用其中一个。
 let asr = null;
 let asrKey = '';

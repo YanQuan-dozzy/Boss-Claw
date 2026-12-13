@@ -1,4 +1,4 @@
-// 岗位/简历文件仓储回归（issue #10 / docs/存储迁移方案.md §6、P3）
+// 岗位/简历文件仓储回归（issue #10）
 // ---------------------------------------------------------
 // 覆盖三层：
 //   1. 主进程 electron/queueStore.cjs：per-item 条目文件 + index 索引 + 24 份索引轮转、
@@ -94,7 +94,7 @@ console.log('[1] queueStore.cjs（per-item + index + 轮转 + resume）');
   const recIndex = queueStore.load();
   check('索引损坏时从 index.bak 回退', recIndex.ok && recIndex.recovered === true && recIndex.data.pending.length === 1);
 
-  // resume（P3）
+  // resume
   await queueStore.save(fullPayload(5, [{ id: 'a', v: 1 }], {}, { resumeText: '我的简历', resumeFileName: 'cv.pdf', imageResumes: [{ id: 'img1' }] }), 5);
   const withResume = queueStore.load();
   check('resume 随全量写入并可读回', withResume.data.resumeText === '我的简历' && withResume.data.imageResumes.length === 1);

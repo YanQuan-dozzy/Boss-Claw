@@ -1,13 +1,13 @@
 // 账号级投递节流回归：守住「两套引擎共享同一 pacer / 同一连续投递计数」与「预算夹在防封号硬上限内」，
 // 并覆盖**投递前置守卫四分支**（冷却 / 活跃时段 / 账号日上限 / 平台日上限）与**并发抢位不越额**。
 //
-// 背景（审查 #73 / #22）：工作台「一键投递」与自动沟通「批量发送」是两套可同时运行的引擎。
+// 背景：工作台「一键投递」与自动沟通「批量发送」是两套可同时运行的引擎。
 // 原先各自 `new ActionPacer(...)` 并各持一份批次休息计数 → 账号级每分钟动作上限翻倍、
 // 批次休息间隔翻倍（保护被稀释一半）。收敛为 deliveryThrottle.ts 的进程级单例后：
 //   · sharedPacer(相同预算) 必须返回**同一实例**（否则等于没共享）；
 //   · 预算必须夹在 SAFETY_LIMITS.MAX_ACTIONS_PER_MINUTE 内（用户设 9~15 不得生效）。
 //
-// 背景（审查 #23 / §四·23）：`checkDeliveryGuards` 是四条投递路径共用的唯一守卫实现；
+// 背景：`checkDeliveryGuards` 是四条投递路径共用的唯一守卫实现；
 // `ActionPacer.waitForSlot` 唤醒后必须**重新竞争**空位，否则 N 个并发等待者会在同一时刻各自 record，
 // 使实际动作数达到 N×budget（限速器形同虚设）。二者均需回归断言（本批补，批次 12）。
 //
@@ -141,7 +141,7 @@ const CAP = T.SAFETY_LIMITS.MAX_ACTIONS_PER_MINUTE;
   for (const t of tasks) t.catch(() => {});
 }
 
-// ===== F. 投递前置守卫 checkDeliveryGuards（审查 #23）：四分支 + 边界 =====
+// ===== F. 投递前置守卫 checkDeliveryGuards：四分支 + 边界 =====
 {
   const NOW = Date.now();
   const pf = T.PLATFORM_IDS[0]; // 主平台（boss）
@@ -268,7 +268,7 @@ const CAP = T.SAFETY_LIMITS.MAX_ACTIONS_PER_MINUTE;
     eq('非 sent 状态不占额度 → 放行', T.checkDeliveryGuards(baseCfg, pf, notSent).ok, true);
   }
 
-  // F7 已关闭平台的投递**不得**占用账号级额度（审查 #23 后续 · 批次 13）
+  // F7 已关闭平台的投递**不得**占用账号级额度
   // 反例（修复前）：平台 B 投 150 条后关闭、仅启用 A（A 今日 0 条）→ 全量计数 150 ≥ cap 120
   //   → 对 A 的投递被 daily-cap 误拦（且调用方 break 停掉整批），账号被「已关闭的平台」卡死。
   {
@@ -303,7 +303,7 @@ const CAP = T.SAFETY_LIMITS.MAX_ACTIONS_PER_MINUTE;
   }
 }
 
-// ===== G. 统计/展示路径的额度口径对称（审查 #23 后续 · 批次 14）=====
+// ===== G. 统计/展示路径的额度口径对称 =====
 //
 // 批次 13 修的是 **enforcement** 路径（checkDeliveryGuards / controlRuntime.autochatStep）：
 // 账号级「已用」必须与额度（effectiveDailyCap，只累加已启用平台）同源。

@@ -9,7 +9,7 @@ import { obj, str, bool, enumStr, WRITE_LOCAL, READ_ONLY } from '../schema.mjs';
 
 /** 渲染层白名单动作（src/lib/controlRuntime.ts 为唯一权威实现） */
 const RENDERER_ACTIONS = [
-  // P1-6：能力描述（只读）—— 调用后返回全部动作 / 参数 / 风险等级，等价于 GET /schema
+  // 能力描述（只读）—— 调用后返回全部动作 / 参数 / 风险等级，等价于 GET /schema
   'schema',
   'navigate',
   'setTheme',
@@ -52,6 +52,8 @@ const RENDERER_ACTIONS = [
   'deliverySetMode',
   'deliveryDraft',
   'deliverySendNow',
+  // 采集（D4）：触发并核验是否真的采到（指纹未变化 = 未生效，带原因）
+  'collect',
   // A. 通用 UI 接管（app / webview）
   'uiSnapshot',
   'uiClick',
@@ -82,6 +84,10 @@ const RENDERER_ACTIONS = [
   'tasksGenerate',
   // F. 数据统计导出（只读：回传汇总 / 明细 / 报表文本，不落盘、不弹对话框）
   'statsExport',
+  // H. ops 组（只读）：日志 / 配置读取 / 巡检 —— 排障入口，不产生任何副作用
+  'logs',
+  'configGet',
+  'patrol',
   // G. agent 代答（应用未配置 API Key 时由外部 agent 接管 AI 生成）——
   //    常规用法请走专用工具 bossclaw_agent_tasks / bossclaw_agent_submit / bossclaw_agent_cancel；
   //    这里保留动作名是为了让「渲染层白名单唯一权威」与 MCP 侧清单保持一一对应（可被 app_action 直接调用）。
@@ -195,12 +201,12 @@ export const controlTools = [
       'aiTailorResume{job,greetingInstructions?}\n' +
       '  - agent 代答（常规用法请走专用工具 bossclaw_agent_tasks / bossclaw_agent_submit / bossclaw_agent_cancel）：' +
       'agentTasks{waitMs?,includeMessages?,limit?}｜agentSubmit{id,content}｜agentCancel{id,reason?}\n' +
-      '  - 浏览器只读探索（webview 引擎可用）：browserSearch{query,city?,page?,pageSize?}｜browserOpenJob{url,tabId?}｜' +
+      '  - 浏览器只读探索（webview 引擎可用）：browserSearch{query,city?,page?,pageSize?,platform?}（platform 仅支持 boss）｜browserOpenJob{url,tabId?}｜' +
       'browserReadPage{tabId?}｜browserReadJob{encryptJobId}｜browserDomDump{tabId?}\n' +
       '  - 投递：deliverySetMode（**已禁用**：执行模式受保护，只能由用户在应用设置页切换）｜deliveryDraft{greeting}（半自动，预填不发送）｜' +
       'deliverySendNow{greeting?}（仅 executionMode==\'auto\' 且复用安全引擎）\n' +
       '  - 通用 UI 接管（scope:"app" 操作应用界面 / "webview" 操作右栏 BOSS 页；禁止任意脚本与跳转）：uiSnapshot{scope?,selector?,limit?}｜' +
-      'uiClick{scope?,selector?,label?,index?}｜uiType{scope?,selector?/into?,value,clear?}（contenteditable 聊天框请用 deliveryDraft）｜' +
+      'collect{label?,waitMs?}（触发搜索采集并核验指纹）｜uiClick{scope?,selector?,label?,index?}｜uiType{scope?,selector?/into?,value,clear?}（contenteditable 聊天框请用 deliveryDraft）｜' +
       'uiSubmit{scope?,selector?}｜uiScroll{scope?,selector?,dy?,to?:top|bottom}｜uiWait{ms?|selector?,timeoutMs?}\n' +
       '  - 自动沟通引擎：autochatStart{platforms?,maxCount?}（受冷却/每日上限保护）｜autochatStop｜autochatStep{id?}（单步，含冷却/上限/招呼语守卫）｜autochatStatus\n' +
       '  - 完整数据读取：appDataFull{sections?,maxPending?,maxLogs?}（sections 见描述；不含 base64）\n' +

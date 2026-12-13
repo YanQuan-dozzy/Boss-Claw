@@ -91,7 +91,7 @@ def load_cookies(platform: str = 'boss') -> list:
         return []
     pw_cookies = []
     for c in auth.get('cookies', []):
-        # H-9：字段缺失不再抛 KeyError 穿透整链路（search_jobs/deliver/do_login → HTTP 500）；
+        # 字段缺失不再抛 KeyError 穿透整链路（search_jobs/deliver/do_login → HTTP 500）；
         # 缺关键字段的条目直接跳过（降级为空/部分 Cookie 继续，而非整条链路硬失败）。
         if not isinstance(c, dict):
             continue
@@ -245,6 +245,94 @@ class _LaunchError(RuntimeError):
     """仅表示**浏览器启动阶段**失败（区别于调用方在 with 体内的异常）。"""
 
 
+# ============================================================
+# 窗口后台化：隐身窗口不抢前台
+# ============================================================
+# 痛点：每个动作都新开一个可见 Gecko 窗口，Windows 新窗口默认激活到前台，正在干别的事会被
+# 反复打断。用户实证「切出（失焦）后浏览器照常工作」→ 失焦无害，需要消灭的只是「创建时的
+# 前台激活」。方案：窗口创建后用 win32 最小化（SW_MINIMIZE）——焦点自动还给下层窗口
+# （OS 原生行为），任务栏图标可随时点开恢复。
+# 取舍：headless='virtual' 仅 Linux/Xvfb；Windows 原生 headless 未实测风控面；
+# 移屏外方案焦点归还得靠 hack 且恢复位置错误，都不做首选。
+# 已知代价：最小化窗口 document.hidden=true，Chromium 对 hidden 页面节流页内 timer / CSS 动画；
+# 我们全部操作走协议注入 + DOM/MutationObserver 判定（不受节流）。
+_BACKGROUND_DEFAULT = str(os.environ.get('BOSSCLAW_CAMUFOX_BACKGROUND', '1')).strip() != '0'
+
+# 运行时覆盖（渲染层设置开关随每次请求下发；None = 未设置用 env 默认）。
+# 桥是常驻进程，env 只在 spawn 时读一次——开关要「改了立即生效」必须走请求级通道。
+_BACKGROUND_OVERRIDE = None
+
+
+def set_background_mode(v: bool) -> None:
+    """设置窗口后台化运行时开关（渲染层 camoufoxCall 每次请求随 payload 下发）。"""
+    global _BACKGROUND_OVERRIDE
+    _BACKGROUND_OVERRIDE = bool(v)
+
+
+def background_mode_default() -> bool:
+    """窗口后台化当前生效值：运行时覆盖 > env 默认。"""
+    if _BACKGROUND_OVERRIDE is not None:
+        return _BACKGROUND_OVERRIDE
+    return _BACKGROUND_DEFAULT
+
+
+def minimize_platform_windows() -> int:
+    """把本桥相关的隐身浏览器（camoufox.exe*）顶层可见窗口最小化。返回处理窗口数。
+
+    仅 Windows 生效；任何异常都静默放弃（保持窗口前台可见 = 旧行为，绝不因后台化失败
+    阻断投递主链路）。进程名只匹配 camoufox（Camoufox 自有内核二进制），不匹配 firefox——
+    用户自己的 Firefox 不能被误伤。
+    """
+    if sys.platform != 'win32':
+        return 0
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        SW_MINIMIZE = 6
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+        # 一次枚举：收集可见的、进程名含 camoufox 的顶层窗口句柄
+        hwnds: list = []
+        proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def _on_window(hwnd, _lparam):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            pid = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if not pid.value:
+                return True
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+            if not handle:
+                return True
+            try:
+                buf = ctypes.create_unicode_buffer(512)
+                size = wintypes.DWORD(len(buf))
+                if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                    exe = str(buf.value or '').replace('\\', '/').lower()
+                    if 'camoufox' in exe.rsplit('/', 1)[-1]:
+                        hwnds.append(hwnd)
+            finally:
+                kernel32.CloseHandle(handle)
+            return True
+
+        cb = proto(_on_window)
+        user32.EnumWindows(cb, 0)
+        minimized = 0
+        for hwnd in hwnds:
+            if user32.ShowWindow(hwnd, SW_MINIMIZE):
+                minimized += 1
+        if minimized:
+            log('🪟', f'已后台化 {minimized} 个隐身浏览器窗口（不抢前台；任务栏可点开查看）')
+        return minimized
+    except Exception as e:
+        log('⚠️', f'窗口后台化失败（保持前台可见）：{str(e)[:100]}')
+        return 0
+
+
 def _platform_key(platform: str = 'boss') -> str:
     p = str(platform or 'boss').strip().lower()
     return p if p in PLATFORMS else 'boss'
@@ -389,7 +477,8 @@ def _browser_page(kwargs: dict):
 
 
 @contextmanager
-def open_browser(os_name: str | None = None, headless: bool = False, platform: str = 'boss'):
+def open_browser(os_name: str | None = None, headless: bool = False, platform: str = 'boss',
+                 background: bool | None = None):
     """按检测到的内核打开浏览器，yield page；退出时自动关闭。仅 Camoufox 原生内核可用。
 
     内核缺失时显式抛错（fail-safe）：不静默回退到 Playwright 自带 Chromium ——
@@ -427,10 +516,15 @@ def open_browser(os_name: str | None = None, headless: bool = False, platform: s
         base["headless"] = "virtual"
 
     lock, profile, temp_dir = _acquire_profile(key)
+    # 窗口后台化：None=按全局默认（env 可关）；登录/查看等「必须可见」的调用点显式传
+    # background=False 保持旧行为。
+    do_background = background if background is not None else background_mode_default()
     try:
         kwargs = {**base, "persistent_context": True, "user_data_dir": profile}
         try:
             with _browser_page(kwargs) as page:
+                if do_background:
+                    minimize_platform_windows()
                 yield page
         except _LaunchError as e:
             # 持久 profile 打不开（上次异常退出留下 lock、目录损坏、磁盘权限等）
@@ -442,6 +536,8 @@ def open_browser(os_name: str | None = None, headless: bool = False, platform: s
             fallback_tmp = tempfile.mkdtemp(prefix=f'bossclaw-{key}-', dir=str(_PROFILE_ROOT))
             try:
                 with _browser_page({**base, "persistent_context": True, "user_data_dir": fallback_tmp}) as page:
+                    if do_background:
+                        minimize_platform_windows()
                     yield page
             finally:
                 shutil.rmtree(fallback_tmp, ignore_errors=True)

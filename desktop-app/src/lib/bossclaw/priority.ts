@@ -8,7 +8,7 @@ import { parseSalaryRange } from './jobMatch';
 import { detectWorkSchedule } from './workSchedule';
 
 function salaryPriority(job: JobMeta = {}): number {
-  // 统一走 jobMatch.parseSalaryRange（唯一薪资解析实现，审查 P3-04：两处解析曾实测分歧）
+  // 统一走 jobMatch.parseSalaryRange（唯一薪资解析实现，两处解析曾实测分歧）
   const schedule = detectWorkSchedule(job);
   const range = parseSalaryRange(job.salary, schedule.monthlyWorkDays);
   if (!range.valid) return 0; // 面议/无薪资：不产生薪资信号（0 分，既不抬升也不压低排序）
@@ -32,7 +32,7 @@ function freshnessPriority(job: JobMeta = {}): number {
 }
 
 /**
- * 单项优先级缓存（审查 #5）：computeJobPriority 是 item 的纯函数，且 store 侧所有变更都产出新对象
+ * 单项优先级缓存：computeJobPriority 是 item 的纯函数，且 store 侧所有变更都产出新对象
  * （updatePending / setPending 均为展开复制，无就地改写）——按对象身份缓存即可。
  * 没有缓存时，工作台每次 pending 变化与自动沟通每轮循环都要为上千条岗位重新解析薪资区间、
  * 探测工作制度（O(n) 次字符串解析 + 正则），是列表卡顿的主要来源之一。WeakMap 不阻止 GC。

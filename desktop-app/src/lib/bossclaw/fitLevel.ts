@@ -91,7 +91,7 @@ export function scoreForFitLevel(level: FitLevel, aiScore?: unknown): number {
 }
 
 /** 档位对应的决策档（保证 decision 不与档位矛盾）。
- *  P3-07 产品口径：decision 是「引擎决策档」——recommend = strong ∪ match（排序/入队/统计用），
+ * 产品口径：decision 是「引擎决策档」——recommend = strong ∪ match（排序/入队/统计用），
  *  它**不承诺**「达到推荐线」；「推荐线」口径 = fitLevel === 'strong' 或 score ≥ config.minScore，
  *  由 UI 以档位/分数直接表达（match 但低于 minScore 时展示「未达推荐线」信息标签）。勿把两者混为一谈。 */
 export function decisionForFitLevel(level: FitLevel): Decision {

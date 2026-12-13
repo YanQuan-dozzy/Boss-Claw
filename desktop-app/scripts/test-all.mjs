@@ -1,6 +1,6 @@
 // test-all.mjs —— 一键跑全部「可离线、无外部运行时」回归
 //
-// 背景（2026-10-21 分模块审查 B-5）：
+// 背景：
 //   仓库里 40+ 个回归脚本各自独立可跑，但 19 个从未出现在 package.json 里，等于没有入口；
 //   另有 4 个依赖 Electron / Playwright / 语音模型，混在一起就变成「跑一次红一片」，
 //   于是没人再跑 —— 门槛缺失的真正后果不是缺命令，而是**没人执行**。
@@ -9,7 +9,7 @@
 //   · SUITES  = 纯逻辑 / DOM 仿真 / 文本解析类，秒级完成，可在 CI 无条件跑；
 //   · SKIP    = 需要真实 Electron、Playwright Chromium 或语音模型的用例，写清原因后排除；
 //   · GUARD   = 新增 `*-regression.mjs` / `*-smoke.mjs` 却既没进 SUITES 也没进 SKIP → 直接失败。
-//               （「清单型不变量」靠人眼必然漂移，这是审查里反复出现的教训。）
+// 「清单型不变量」靠人眼必然漂移，这是审查里反复出现的教训。
 //
 // 用法：node scripts/test-all.mjs [--only mock-interview] [--list]
 
@@ -24,6 +24,31 @@ const scriptsDir = join(root, 'scripts');
 /** 纯逻辑回归（顺序即执行顺序：先静态守卫，再领域逻辑，最后 IO/解析） */
 const SUITES = [
   'ipc-channel-parity.mjs',
+  // A1~A7 事故级修复：出站闸门 / 相关性闸门 / 登录三态 / 采集核验 / 定时守卫 / 控制桥确认审计
+  'accident-fixes-regression.mjs',
+  // 止血四件：平台参数透传 / 隐身登录归因 / 首页成功率口径 / 开机自启回读
+  'hygiene-fixes-regression.mjs',
+  // 工作台搜索 / 组合筛选 / 排序 —— 出错的表现是「岗位静默消失」，只能靠断言守
+  'workbench-filter-regression.mjs',
+  // 待核实原因归类 + 投递失败诊断摘要（用户报障时能说清「卡在哪一步」）
+  'diagnostics-regression.mjs',
+  // 排障包：白名单 + 脱敏 —— 关键断言是「Key / Base URL / 简历正文不进包」
+  'diag-pack-regression.mjs',
+  // 免打扰时段（跨零点边界）+ 回复情商自检
+  'notify-quiet-regression.mjs',
+  // 删除可撤销缓冲（清理已投递点错了的唯一兜底）
+  'undo-delete-regression.mjs',
+  // 面试三段节奏（开场不压细节 / 中段加压 / 收尾不再开新考点）
+  'interview-stages-regression.mjs',
+  // 被过滤岗位要能解释、能捞回：分类口径 + 汇总面板接线（只改状态、不新增记录）
+  'skip-summary-regression.mjs',
+  // 面试日程：两个提醒时点的边界 / 同场只提醒一次 / 过期不提醒 / 改约重新计时
+  'interview-schedule-regression.mjs',
+  // 定时任务判据下沉主进程：容差窗口边界 / 去重 / 补触发只取最近一个（≤24h）/ 回执与降级
+  'scheduler-main-regression.mjs',
+  // 会话身份 / 城市码 / 重启鬼卡 / 引擎止损 / 删除确认 / 嵌套能力 / 投递通道判据 / 队列与任务出口
+  // —— 失效后都不报错，只能靠断言守
+  'runtime-fixes-regression.mjs',
   // 共用文件（README.md / .gitignore）不得出现私有仓库口径 —— 串味不报错，只能靠断言
   'repo-hygiene.mjs',
   // issue #24：Python 导入期从 app.asar.unpacked 读 electron/preload/liepin-im.cjs，
@@ -36,35 +61,35 @@ const SUITES = [
   'select-popup-align-regression.mjs',
   // issue #15：模型服务商预设与「切换服务商」必须逐字段一致（否则表现为「选不了其他模型」）
   'settings-provider-regression.mjs',
-  // P1-4：HR 回复提醒 —— 会话聚合 / 两层开关 / 拒绝文案 / 点击回传接线
+  // HR 回复提醒 —— 会话聚合 / 两层开关 / 拒绝文案 / 点击回传接线
   'notify-reply-regression.mjs',
-  // P1-5 A 层：企业工商字段解析（多排版 / 金额与日期归一 / 噪声黑名单 / 只提示不评级）
+  // A 层：企业工商字段解析（多排版 / 金额与日期归一 / 噪声黑名单 / 只提示不评级）
   'company-biz-regression.mjs',
-  // P1-5 B/C 层：负面信号（中性词共现规则）+ AI 评级（无来源依据必须丢弃）
+  // B/C 层：负面信号（中性词共现规则）+ AI 评级（无来源依据必须丢弃）
   'company-due-diligence-regression.mjs',
-  // P1-6：求职进展（与 status 正交）—— 脏值归一 / 约面只前进 / 统计分布与漏斗面试数
+  // 求职进展（与 status 正交）—— 脏值归一 / 约面只前进 / 统计分布与漏斗面试数
   'progress-stage-regression.mjs',
-  // P0-1：岗位探活 —— 误杀比漏判贵得多，重点断言「在招的绝不被判死」（fail-open）
+  // 岗位探活 —— 误杀比漏判贵得多，重点断言「在招的绝不被判死」（fail-open）
   'liveness-regression.mjs',
-  // P0-2：结果回收时间线 + 投递归因（只追加不覆盖 / 旧数据兼容 / 分母只算已投递）
+  // 结果回收时间线 + 投递归因（只追加不覆盖 / 旧数据兼容 / 分母只算已投递）
   'outcome-attribution-regression.mjs',
-  // P1-1：评分校准 —— 样本不足闭嘴 / 只判档位序关系 / 永不自动改分
+  // 评分校准 —— 样本不足闭嘴 / 只判档位序关系 / 永不自动改分
   'calibration-regression.mjs',
-  // P1-3：简历独立体检 —— 纯文本层不假装有洞察 / 缺失项不许说「必须补」
+  // 简历独立体检 —— 纯文本层不假装有洞察 / 缺失项不许说「必须补」
   'resume-checkup-regression.mjs',
-  // P1-2：投后跟进节奏 —— 工作日口径 / 有进展必出队 / 草稿绝不自动发送
+  // 投后跟进节奏 —— 工作日口径 / 有进展必出队 / 草稿绝不自动发送
   'followup-regression.mjs',
-  // P1-6：控制桥 schema —— 覆盖必须完整（漏一个动作就失败）/ 错误码 / 旧客户端兼容
+  // 控制桥 schema —— 覆盖必须完整（漏一个动作就失败）/ 错误码 / 旧客户端兼容
   'control-schema-regression.mjs',
-  // P1-5：个人故事库 —— 只搬运原文 / 来源逐字可追溯 / 失效只标记不删除
+  // 个人故事库 —— 只搬运原文 / 来源逐字可追溯 / 失效只标记不删除
   'story-bank-regression.mjs',
-  // P1-5 回流一：面试补强方向 —— 表达类优先且不进简历 / 不足两场不出结论 / 只读零 Token
+  // 回流一：面试补强方向 —— 表达类优先且不进简历 / 不足两场不出结论 / 只读零 Token
   'interview-feedback-regression.mjs',
-  // P2-2：岗位性质过滤 —— 否定表述不误判 / 甲方岗位不算外包 / 未说明制度一律放行
+  // 岗位性质过滤 —— 否定表述不误判 / 甲方岗位不算外包 / 未说明制度一律放行
   'job-nature-filter-regression.mjs',
-  // P2-4：长列表窗口化 —— 窗口算术封顶 / 「还有更多」判定 / 不许引入虚拟滚动库
+  // 长列表窗口化 —— 窗口算术封顶 / 「还有更多」判定 / 不许引入虚拟滚动库
   'list-window-regression.mjs',
-  // P2-1：Offer 对比 —— 年总包口径 / 权重归一 / 差异必须引用原文（缺原文判无法核对）
+  // Offer 对比 —— 年总包口径 / 权重归一 / 差异必须引用原文（缺原文判无法核对）
   'offer-compare-regression.mjs',
   'context-budget-regression.mjs',
   // issue #10：写失败必须可见（配额耗尽时数据静默不落盘 → 重启后进度回退）
@@ -109,6 +134,8 @@ const SUITES = [
   'tts-pcm-regression.mjs',
   // 网关动态能力探测：/v1/models 解析（上下文/思考等级/模态/工具）与缓存、思考开关联动
   'model-capabilities-regression.mjs',
+  // 多平台「按平台选标签」：boss-api 目标标签 / joblist 拒绝非 BOSS / 采集标签回收后按平台重选
+  'platform-tab-routing-regression.mjs',
 ];
 
 /** 需外部运行时的用例：file → 原因（改这里之前先确认环境真的具备） */

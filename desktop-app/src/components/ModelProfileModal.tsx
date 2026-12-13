@@ -136,7 +136,12 @@ export default function ModelProfileModal({ open, profileId, gatewayModels, onCl
   // 不发请求）；没有缓存时回落到静态前缀判定，与改造前行为一致。
   const cachedCap = getCachedCapability(draft.baseUrl, draft.model);
   const discoveredCapability = cachedCap
-    ? { reasoning: cachedCap.reasoning, reasoningLevels: cachedCap.reasoningLevels }
+    ? {
+      reasoning: cachedCap.reasoning,
+      reasoningLevels: cachedCap.reasoningLevels,
+      thinkingFormat: cachedCap.thinkingFormat,
+      thinkingCanDisable: cachedCap.thinkingCanDisable,
+    }
     : undefined;
   const thinkingProfile = resolveThinkingProfile(
     draft.provider,

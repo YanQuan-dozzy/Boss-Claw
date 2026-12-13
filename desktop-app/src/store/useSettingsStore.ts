@@ -18,7 +18,7 @@ import {
   type LegacyBatchDelivery,
 } from './migrations/settingsMigrations';
 
-// P1-10：模型提供商预设已收敛到 providerPresets.ts 单一来源，此处只 re-export 供设置页等
+// 模型提供商预设已收敛到 providerPresets.ts 单一来源，此处只 re-export 供设置页等
 // 既有 import（`import { PROVIDER_DEFAULTS } from '@/store/useSettingsStore'`）兼容使用。
 export { PROVIDER_DEFAULTS, type ProviderPreset, type LLMProvider } from '@/lib/bossclaw/providerPresets';
 // 模型条目的工具函数（映射 / 归一 / id）集中在 lib/bossclaw/modelProfiles.ts，此处 re-export 方便 UI 单点引用。
@@ -155,12 +155,12 @@ export const useSettingsStore = create<SettingsState>()(
     {
       // v2 命名空间：本次回滚强制重置旧 bossclaw-settings（含已被删除的 engineMode:'cloak' 持久化值）
       name: 'bossclaw-settings-v2',
-      // P30：安全持久化——config 变更（含暂停冷却 pausedUntil 等安全字段）不得因 localStorage
+      // 安全持久化——config 变更（含暂停冷却 pausedUntil 等安全字段）不得因 localStorage
       // 配额异常向上抛错中断引擎/UI；防抖合批也避免高频 setConfig 触发全量序列化
       storage: createSafePersistStorage(),
       // 浅合并持久化配置到最新 DEFAULT_CONFIG，自动补齐新增的安全字段
       // （老用户 localStorage 中缺少 maxDailySent 等字段时回退到安全默认值）。
-      // P2-06：历史迁移收敛到 migrations/settingsMigrations.ts 注册表；
+      // 历史迁移收敛到 migrations/settingsMigrations.ts 注册表；
       // 本函数回归「纯合并」——batchDelivery 剥离走 extractLegacyBatchDelivery（不改写入参），
       // 其余迁移走 applyMigrations（只读入参、不改写）。
       merge: (persisted, current) => {

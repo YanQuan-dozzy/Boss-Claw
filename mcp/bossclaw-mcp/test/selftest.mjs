@@ -75,11 +75,11 @@ function record(name, pass, detail) {
 }
 
 try {
-  // 0) 白名单双源一致性（H10 / P6-08）：MCP RENDERER_ACTIONS ⊆ controlRuntime.ts::handlers
+  // 0) 白名单双源一致性（H10）：MCP RENDERER_ACTIONS ⊆ controlRuntime.ts::handlers
   const parityExit = runWhitelistParity();
   record('白名单双源一致性', parityExit === 0, parityExit === 0 ? 'MCP ⊆ TS（差集仅豁免项 state）' : '发现 TS 侧不存在的幽灵动作');
 
-  // 0b) 桥信息文件多路径查找（审查 #66 / 批次 10）：应用回退 tmpdir 时 MCP 仍能命中
+  // 0b) 桥信息文件多路径查找（批次 10）：应用回退 tmpdir 时 MCP 仍能命中
   const bridgePathExit = await runBridgePath();
   record('桥信息路径解析', bridgePathExit === 0, bridgePathExit === 0 ? 'userData + tmpdir 双候选，回退分支可命中' : '多候选查找或 infoFile 标注异常');
 
