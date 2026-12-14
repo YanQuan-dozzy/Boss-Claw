@@ -52,12 +52,16 @@ export function extractSkills(text: string): string[] {
     ['Python', /\bpython\b/i],
     ['Java', /\bjava\b/i],
     ['C/C++', /\bc\+\+\b|\bc语言\b/i],
-    ['Go', /\bgolang\b|\bgo语言\b/i],
+    // GoFrame 也是 Go：只认 golang 会漏掉「GoFrame 后端服务」这类写法。
+    ['Go', /\bgolang\b|\bgo语言\b|\bgoframe\b/i],
     ['SQL', /\bsql\b/i],
     ['MySQL', /\bmysql\b/i],
     ['PostgreSQL', /\bpostgres(?:ql)?\b/i],
     ['Redis', /\bredis\b/i],
     ['RabbitMQ', /\brabbit\s*mq\b/i],
+    // ES 常写作 Elasticsearch / elastic search，或直接「ES 索引 / ES 检索 / ES 宽表」。
+    ['Elasticsearch', /\belastic\s*search\b|\bes\s*(?:索引|检索|搜索|宽表|文档)/i],
+    ['Lua', /\blua\b/i],
     ['Spring Boot', /spring\s*boot/i],
     ['MyBatis', /\bmybatis\b/i],
     ['Flask', /\bflask\b/i],
