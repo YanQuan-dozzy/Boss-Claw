@@ -77,6 +77,8 @@ const SUITES = [
   'calibration-regression.mjs',
   // 简历独立体检 —— 纯文本层不假装有洞察 / 缺失项不许说「必须补」
   'resume-checkup-regression.mjs',
+  // 画像客观事实 —— 机构名里的学历词不算学历 / 真实学历按最高档 / 技术栈别名（GoFrame、ES）
+  'profile-facts-regression.mjs',
   // 投后跟进节奏 —— 工作日口径 / 有进展必出队 / 草稿绝不自动发送
   'followup-regression.mjs',
   // 控制桥 schema —— 覆盖必须完整（漏一个动作就失败）/ 错误码 / 旧客户端兼容
