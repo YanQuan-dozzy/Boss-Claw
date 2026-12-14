@@ -143,6 +143,12 @@ export default function Resume() {
   const [busyMsg, setBusyMsg] = useState('');
   const [text, setText] = useState(resumeText);
   const [draft, setDraft] = useState<ProfileDraft | null>(profileDraft);
+  const lastWebDraft = useRef(profileDraft);
+  useEffect(() => {
+    const previous = lastWebDraft.current;
+    lastWebDraft.current = profileDraft;
+    if (import.meta.env.MODE === 'web') setDraft(current => current === previous ? profileDraft : current);
+  }, [profileDraft]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [method, setMethod] = useState('');
   const [previewGreeting, setPreviewGreeting] = useState('');
@@ -337,7 +343,20 @@ export default function Resume() {
     try {
       setBusy(true);
       setBusyMsg('AI 正在生成职业画像（失败将自动回退本地规则）…');
+      if (import.meta.env.MODE === 'web' && window.analyzeWeb) {
+        if (text !== resumeText) setResumeText(text, resumeFileName);
+        const result = await window.analyzeWeb('profile');
+        setProfile(result.profile);
+        setProfileDraft(result.profileDraft);
+        setDraft(result.profileDraft);
+        message.success('画像已保存 · ' + result.profile.generation?.label);
+        return;
+      }
       const p = await buildProfile(text, config.model);
+      if (import.meta.env.MODE === 'web' && p.generation?.mode === 'local-fallback' && useDataStore.getState().profile) {
+        message.warning('AI 未返回可用画像，已保留原画像。请稍后重试。');
+        return;
+      }
       // 目标城市与设置页同源：简历/画像新推断出的城市**补进**设置页（只补不删，
       // 用户在设置页或本页的「城市」里自行删除不要的城市）。
       const mergedLocations = mergeTargetLocations(getTargetLocations(), p.hardConstraints?.locations);
@@ -508,7 +527,14 @@ export default function Resume() {
               <Space size={8} wrap>
                 <Button icon={<PictureOutlined />} loading={desenBusy} onClick={openDesen}
                   disabled={!text.trim()}>脱敏转图片</Button>
-                <Button onClick={() => { setResumeText(text, resumeFileName); message.success('原文已保存'); }}>保存原文</Button>
+                <Button onClick={async () => {
+                  setResumeText(text, resumeFileName);
+                  if (window.saveWebState && !(await window.saveWebState())) {
+                    message.warning('服务器尚未确认保存，请保留当前页面');
+                    return;
+                  }
+                  message.success('原文已保存');
+                }}>保存原文</Button>
                 <Button icon={<UploadOutlined />} onClick={() => fileRef.current?.click()}>
                   {text.trim() ? '重新导入' : '导入文件'}
                 </Button>

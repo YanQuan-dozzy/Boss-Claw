@@ -393,9 +393,11 @@ export default function Home() {
 
       {/* 子模块：欢迎区（hero） */}
       <div className="hero">
-        <h2 className="hero-title">欢迎回来，开始今天的投递</h2>
+        <h2 className="hero-title">{import.meta.env.MODE === 'web' ? '欢迎回来，查看今天的岗位' : '欢迎回来，开始今天的投递'}</h2>
         <p className="hero-sub">
-          在右侧浏览器中打开 BOSS 直聘岗位 → 点「加入任务」→ AI 分析评分 → 确认后进入「待投递」队列。首次成功投递后会自动暂停，供你核对沟通对象与内容。
+          {import.meta.env.MODE === 'web'
+            ? '在工作台启动浏览器，打开职位详情，点「读取岗位」核对信息后加入任务。Web 预览版只做分析和整理，实际沟通请在招聘平台手动完成。'
+            : '在右侧浏览器中打开 BOSS 直聘岗位 → 点「加入任务」→ AI 分析评分 → 确认后进入「待投递」队列。首次成功投递后会自动暂停，供你核对沟通对象与内容。'}
         </p>
         <div className="hero-actions">
           <Button type="primary" size="large" className="btn-uniform-lg" icon={<ThunderboltOutlined />} onClick={() => setRoute('workbench')}>
@@ -467,7 +469,7 @@ export default function Home() {
         <div className="ctrl-toolbar">
           <div className="ctrl-group">
             {!autoAssist ? (
-              <Button type="primary" className="btn-uniform" icon={<PlayCircleOutlined />} onClick={handleStartAssist}>
+              <Button type="primary" className="btn-uniform" icon={<PlayCircleOutlined />} onClick={handleStartAssist} disabled={import.meta.env.MODE === 'web'}>
                 开始投递
               </Button>
             ) : (
@@ -661,9 +663,16 @@ export default function Home() {
         )}
       </Drawer>
 
+      {import.meta.env.MODE === 'web' && (
+        <Modal title="欢迎使用 BossClaw Web 预览版" open={introOpen} onCancel={() => closeIntro(false)}
+          onOk={() => closeIntro(true)} okText="使用说明" cancelText="我知道了">
+          <p>先在简历中心导入简历、生成画像，再到工作台手动添加岗位。AI 请求会经服务器配置的网关处理。</p>
+          <p>简历和画像保存在服务器。等标题栏显示「已同步」再关页。定时任务支持画像生成和备份，自动采集和投递仍需桌面版。</p>
+        </Modal>
+      )}
       {/* 首次启动引导：先把使用说明读完再动手（只出现一次） */}
       <Modal
-        open={introOpen}
+        open={introOpen && import.meta.env.MODE !== 'web'}
         onCancel={() => closeIntro(false)}
         centered
         width={580}

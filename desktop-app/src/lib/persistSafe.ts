@@ -325,6 +325,7 @@ export function createSafePersistStorage<S = unknown>(options: SafeStorageOption
   const flushListener = () => flushNow();
   if (typeof window !== 'undefined') {
     window.addEventListener('pagehide', flushListener);
+    if (import.meta.env?.MODE === 'web') document.addEventListener('bossclaw:flush', flushListener);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') flushNow();
     });

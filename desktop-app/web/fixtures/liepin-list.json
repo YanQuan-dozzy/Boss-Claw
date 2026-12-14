@@ -1,0 +1,30 @@
+{
+  "url": "https://www.liepin.com/zhaopin/?key=%E5%89%8D%E7%AB%AF",
+  "title": "前端招聘 - 猎聘",
+  "bodyText": "前端招聘\n前端开发工程师 20-35K 北京 3-5年 本科 星海科技有限公司\n高级前端工程师 25-40K 上海 5-10年 本科 远山网络科技有限公司\nWeb 前端 18-28K 杭州 1-3年 本科 青禾信息技术有限公司",
+  "links": [
+    {
+      "text": "前端开发工程师",
+      "href": "https://www.liepin.com/job/1984773863.shtml"
+    },
+    {
+      "text": "高级前端工程师",
+      "href": "https://www.liepin.com/job/1984773864.shtml"
+    },
+    {
+      "text": "Web 前端",
+      "href": "https://www.liepin.com/a/80379415.shtml"
+    },
+    {
+      "text": "忽略：帮助中心",
+      "href": "https://www.liepin.com/help/"
+    }
+  ],
+  "fields": {
+    "title": "",
+    "company": "",
+    "salary": "",
+    "location": "",
+    "description": ""
+  }
+}

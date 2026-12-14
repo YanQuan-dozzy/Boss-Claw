@@ -4,8 +4,14 @@ import path from 'node:path';
 
 // 渲染进程构建配置：开发用 Vite dev server（Electron 加载 localhost），
 // 生产打包输出到 dist/，Electron 加载 file://dist/index.html。
-export default defineConfig({
-  plugins: [react()],
+export default defineConfig(({ mode }) => ({
+  plugins: [react(), mode === 'web' && {
+    name: 'bossclaw-web-entry',
+    transformIndexHtml: {
+      order: 'pre',
+      handler: (html: string) => html.replace(/<script>[\s\S]*?<\/script>/, '').replace('/src/main.tsx', '/src/web.ts'),
+    },
+  }],
   base: './',
   build: {
     outDir: 'dist',
@@ -46,4 +52,4 @@ export default defineConfig({
       '@': path.resolve(__dirname, 'src'),
     },
   },
-});
+}));

@@ -12,6 +12,10 @@
   },
   "scripts": {
     "dev": "vite",
+    "build:web": "tsc -b && node web/build-analysis.mjs && vite build --mode web --outDir dist-web",
+    "start:web": "node web/server.mjs",
+    "test:web": "node web/build-analysis.mjs && node --test web/*.test.mjs",
+    "test:web:smoke": "node web/smoke.mjs",
     "dev:electron": "vite build && electron . --dev",
     "typecheck": "tsc -b --pretty",
     "build": "tsc -b && vite build",

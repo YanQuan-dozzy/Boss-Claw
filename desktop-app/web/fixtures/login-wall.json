@@ -1,0 +1,13 @@
+{
+  "url": "https://www.zhipin.com/web/user/?ka=header-login",
+  "title": "登录 BOSS直聘",
+  "bodyText": "扫码登录\n请使用 BOSS直聘 App 扫码登录\n登录/注册\n账号登录\n登录后查看完整岗位信息",
+  "links": [],
+  "fields": {
+    "title": "",
+    "company": "",
+    "salary": "",
+    "location": "",
+    "description": ""
+  }
+}

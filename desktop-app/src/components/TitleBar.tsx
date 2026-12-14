@@ -62,7 +62,7 @@ export default function TitleBar() {
 
       {/* 右侧交互区：外观胶囊切换 + 窗口控制按钮 */}
       <div className="title-bar-actions">
-        <Tooltip title={alwaysOnTop ? '取消置顶' : '窗口置顶'} delayMs={300}>
+        {import.meta.env.MODE === 'web' ? <span className="title-bar-status" role="status" id="sync-status">Web · 人工审核</span> : <Tooltip title={alwaysOnTop ? '取消置顶' : '窗口置顶'} delayMs={300}>
           <button
             type="button"
             className={'title-pin-btn' + (alwaysOnTop ? ' is-active' : '')}
@@ -73,7 +73,7 @@ export default function TitleBar() {
           >
             <PushpinOutlined />
           </button>
-        </Tooltip>
+        </Tooltip>}
 
         <div className="theme-seg" role="group" aria-label="外观主题">
           {THEME_OPTIONS.map((opt) => (
@@ -90,7 +90,7 @@ export default function TitleBar() {
           ))}
         </div>
 
-        <WindowControls />
+        {import.meta.env.MODE === 'web' ? <button className="theme-seg-item" onClick={() => window.dispatchEvent(new Event('bossclaw:logout'))}>退出登录</button> : <WindowControls />}
       </div>
     </header>
   );

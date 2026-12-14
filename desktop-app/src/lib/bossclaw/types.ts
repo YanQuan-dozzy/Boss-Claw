@@ -693,6 +693,8 @@ export interface PendingItem {
   task?: unknown;
   deliveryGreeting: string;
   status: PendingStatus;
+  /** Web 工作区：模型评分不可用，单列待复核，不进入批量确认。 */
+  webReview?: boolean;
   createdAt: number;
   approvedAt?: number;
   priorityScore?: number;

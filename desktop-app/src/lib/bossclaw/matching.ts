@@ -391,6 +391,8 @@ export async function analyzeJob(
      * 用户永远看不到提示词效果。工作台/采集链路不传该参数，行为不变。
      */
     skipHardBlockShortCircuit?: boolean;
+    /** 服务端队列仅接受有效的百分制评分，异常时交给调用方复核。 */
+    requireValidScore?: boolean;
   }
 ): Promise<JobAnalysis> {
   if (!profile) throw new Error('请先生成职业画像');
@@ -497,6 +499,11 @@ ${untrustedJobSection(parts.jobJson)}${localAnchorSection}`,
       { maxTokens: 3200 }, // 含 reason/greeting/五维 evidence，较默认下限放宽防截断
       { scope: 'job-analysis' }
     );
+    if (opts?.requireValidScore) {
+      const raw = result.score;
+      const score = typeof raw === 'number' || (typeof raw === 'string' && raw.trim()) ? Number(raw) : NaN;
+      if (!Number.isFinite(score) || score < 0 || score > 100) throw new Error('AI 未返回有效的百分制评分');
+    }
     result.greeting = await settleGreetingLength(normalizeApplicantGreeting(result, job, profile), {
       job,
       profile,

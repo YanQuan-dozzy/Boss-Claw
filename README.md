@@ -36,6 +36,8 @@
 
 ## 快速开始
 
+如需在个人服务器运行，可选用 [Web 预览版](desktop-app/web/README.md)。该模式复用桌面界面，支持手动浏览、AI 匹配与审核。支持定时备份、定时生成画像和可选的本机 MCP。自动投递仍需桌面版。
+
 ### 1. 下载安装
 
 产物发布在 [GitHub Releases](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest)，v2.6.4 由 CI 统一构建 Windows / Linux / macOS 安装包：

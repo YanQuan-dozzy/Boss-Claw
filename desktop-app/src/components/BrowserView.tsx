@@ -34,6 +34,7 @@ import { isWhitelistedUrl, whitelistSitesOf, WHITELIST_GROUPS, type BrowserSite 
 import { registerBrowser, unregisterBrowser, type BrowserApplyOutcome } from '@/lib/browserRegistry';
 import CloakView from '@/components/CloakView';
 import BrowserNewTabPage, { type NewTabGroup } from '@/components/BrowserNewTabPage';
+import WebBrowserView from '@/components/WebBrowserView';
 
 // 默认加载 BOSS 直聘（多平台：按 defaultPlatform 加载对应平台首页）
 const BOSS_HOME = PLATFORM_META.boss.homeUrl;
@@ -152,7 +153,7 @@ export interface WebviewApi {
   readPage: (tabId?: string) => Promise<any>;
 }
 
-interface Props {
+export interface Props {
   /** 初始标签加载的招聘平台（默认 boss；多平台：liepin/zhaopin/job51 加载各自首页） */
   defaultPlatform?: JobPlatform;
   onNavigate?: (info: NavInfo) => void;
@@ -195,6 +196,11 @@ const makeTab = (url: string, title = '', kind: 'main' | 'detail' = 'main'): Tab
 
 export default function BrowserView(props: Props) {
   const engineMode = useSettingsStore((s) => s.config.engineMode);
+  // Web 模式（无 Electron）由父代理提供 /api/browser；先于 cloak 分支，避免 Web 下
+  // 误读桌面端 engineMode 而尝试加载 webview/cloak 组件。
+  if (import.meta.env.MODE === 'web') {
+    return <WebBrowserView {...props} />;
+  }
   if (engineMode === 'cloak') {
     return <CloakView {...props} />;
   }

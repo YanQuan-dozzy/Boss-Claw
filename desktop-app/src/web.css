@@ -1,0 +1,9 @@
+.bc-login { min-height: 100dvh; display: grid; place-items: center; background: #f5f8fa; color: #172338; font: 15px system-ui,sans-serif; }
+body:has(.bc-login) { margin: 0; }
+.bc-login form { width: min(340px, 86vw); display: grid; gap: 12px; }
+.bc-login header { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; font-size: 24px; }
+.bc-login input,.bc-login button { font: inherit; padding: 12px; border: 1px solid #a5b4c4; border-radius: 6px; }
+.bc-login input:focus { outline: 2px solid #0f9085; }
+.bc-login button { cursor: pointer; color: white; background: #087a71; font-weight: 600; border: none; }
+.bc-login button:hover { background: #08655e; }
+.bc-login output { min-height: 22px; color: #bf3429; }

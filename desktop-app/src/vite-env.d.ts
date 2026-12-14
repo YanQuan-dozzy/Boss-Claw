@@ -175,6 +175,12 @@ interface ElectronBridgeApi {
 }
 
 interface Window {
+  saveWebState?: () => Promise<boolean>;
+  analyzeWeb?: (kind: 'profile' | 'match', job?: import('./lib/bossclaw/types').JobMeta, retryId?: string) => Promise<{
+    pending: import('./lib/bossclaw/types').PendingItem[];
+    profile: import('./lib/bossclaw/types').Profile;
+    profileDraft: import('./lib/bossclaw/types').ProfileDraft;
+  }>;
   electron?: ElectronBridgeApi;
 }
 

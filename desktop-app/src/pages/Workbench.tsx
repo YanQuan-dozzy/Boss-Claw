@@ -650,6 +650,23 @@ export default function Workbench() {
     // 同链接查重：已入队的同岗位对象（供「快路径跳过 + 自愈/刷新」共用，避免重复查找）。
     // 链接不同但命中软匹配（弱身份哈希兜底 vs 真实链接的同一岗位）时也按已存在处理，
     // 让弱身份旧卡能借本次权威解析自愈补齐（与 store sameJobSoft 口径一致）。
+    if (import.meta.env.MODE === 'web' && window.analyzeWeb) {
+      if (!job.company && !job.location && !job.salary) {
+        message.warning('请先打开有公司、地点或薪资信息的具体岗位。');
+        return;
+      }
+      try {
+        const result = await window.analyzeWeb('match', job);
+        setPending(result.pending);
+        recomputeStats();
+        const added = result.pending[0];
+        if (added?.status === 'skipped') message.warning(added.error || '已过滤');
+        else message.success('岗位分析已保存，请人工审核。');
+      } catch (error) {
+        message.warning(error instanceof Error ? error.message : '分析失败，请重试。');
+      }
+      return;
+    }
     const pendingNow = useDataStore.getState().pending;
     const dup = dupId
       ? pendingNow.find((p) => p.id === dupId && jobUrlKey(p.job) === cleanUrl.toLowerCase())
@@ -825,7 +842,10 @@ export default function Workbench() {
     return true;
   };
 
-  const startDelivery = () => { if (cloakBlocksDelivery()) return; if (!running) setAutoAssist(true); };
+  const webReviewOnly = import.meta.env.MODE === 'web';
+  const startDelivery = () => { if (webReviewOnly || cloakBlocksDelivery()) return; if (!running) setAutoAssist(true); };
+  const canApprove = (p: PendingItem) => p.status === 'pending' && (!webReviewOnly || (!p.webReview && !p.riskBlocked && !p.closedDetectedAt));
+  const approvedStatus = webReviewOnly ? 'approved' as const : 'approved_queue' as const;
 
   // 批准即入队（approved_queue = 「投递中」）：点「批准」直接进投递队列，不再经过
   // 「待投递」中间态、也不必再点一次「一键投递」。招呼语非空校验保持不变（无招呼语仍拒绝批准）。
@@ -834,6 +854,7 @@ export default function Workbench() {
   const onApprove = (id: string, greeting?: string) => {
     const latestPending = useDataStore.getState().pending;
     const target = latestPending.find((p) => p.id === id);
+    if (!target || !canApprove(target)) return;
     let finalGreeting = String(greeting ?? target?.deliveryGreeting ?? target?.analysis?.greeting ?? '').trim();
     if (!finalGreeting) {
       const fallback = pickGreetingForJob(target?.job, useDataStore.getState().greetings || []);
@@ -844,20 +865,21 @@ export default function Workbench() {
       }
     }
     if (!finalGreeting) { message.warning('请先填写求职招呼语，再确认沟通'); return; }
-    const next = rerankPending(pending.map((p) => (p.id === id ? { ...p, deliveryGreeting: finalGreeting, status: 'approved_queue' as const, approvedAt: p.approvedAt || Date.now() } : p)), useSettingsStore.getState().config);
+    const next = rerankPending(latestPending.map((p) => (p.id === id ? { ...p, deliveryGreeting: finalGreeting, status: approvedStatus, approvedAt: p.approvedAt || Date.now() } : p)), useSettingsStore.getState().config);
     setPending(next);
+    if (webReviewOnly) { message.success('已记录审核结果，未发送消息。'); return; }
     addLog('info', '已批准并加入「投递中」队列，将按匹配分与平台优先级投递');
     // 只在引擎已运行时续跑；同时刻可能有多个岗位被批准，runNext 内部有重入锁（runNextLock/runNextQueued）
     if (useAppStore.getState().autoAssist) requestRunNext();
   };
 
   const onApproveAll = () => {
-    const waiting = pending.filter((p) => p.status === 'pending');
+    const waiting = pending.filter(canApprove);
     if (!waiting.length) { message.info('没有待确认的岗位'); return; }
     // M-39：高危批量动作前置二次确认（展示将处理的数量），避免误点一次性入队
     Modal.confirm({
       title: '批量确认全部「待确认」岗位？',
-      content: `将把 ${waiting.length} 个岗位一次性加入「投递中」队列；其中缺少求职招呼语的岗位不会入队（仍留在「待确认」）。`,
+      content: webReviewOnly ? '只记录人工审核结果，缺少招呼语的岗位保留在待确认。不会发送消息。' : `将把 ${waiting.length} 个岗位一次性加入「投递中」队列；其中缺少求职招呼语的岗位不会入队（仍留在「待确认」）。`,
       okText: '确认入队',
       cancelText: '取消',
       onOk: () => approveAllNow(waiting),
@@ -868,8 +890,11 @@ export default function Workbench() {
     // 批量确认走同一口径：直接入队。逐个校验招呼语——无招呼语者**不入队**（保持待确认），
     // 与单个「批准」的「无招呼语则拒绝批准」一致，不做静默兜底。
     const noGreeting: string[] = [];
+    // Re-read after the confirmation dialog so stale selections cannot overwrite new analysis.
+    const latestPending = useDataStore.getState().pending;
+    const selected = new Set(waiting.map(p => p.id));
     const approvedIds = new Set(
-      waiting
+      latestPending.filter(p => selected.has(p.id) && canApprove(p))
         .filter((p) => {
           const g = String(p.deliveryGreeting || p.analysis?.greeting || '').trim();
           if (!g) { noGreeting.push(p.job?.title || p.id); return false; }
@@ -883,10 +908,11 @@ export default function Workbench() {
       return;
     }
     const next = rerankPending(
-      pending.map((p) => (approvedIds.has(p.id) ? { ...p, status: 'approved_queue' as const, approvedAt: Date.now() } : p)),
+      latestPending.map((p) => (approvedIds.has(p.id) ? { ...p, status: approvedStatus, approvedAt: Date.now() } : p)),
       useSettingsStore.getState().config,
     );
     setPending(next);
+    if (webReviewOnly) { message.success(`已确认 ${approvedIds.size} 个岗位，未发送消息。`); return; }
     addLog('success', `已批量确认 ${approvedIds.size} 个岗位，进入「投递中」队列`);
     if (noGreeting.length) {
       message.warning(`${noGreeting.length} 个岗位因缺少招呼语未入队，仍留在「待确认」`);
@@ -913,9 +939,23 @@ export default function Workbench() {
     });
   };
 
-  const onRetry = (id: string) => {
+  const onRetry = async (id: string) => {
     const item = pending.find((p) => p.id === id);
     if (item?.riskBlocked) { message.warning('该岗位曾触发平台风控拦截（验证/封禁），禁止重试，请人工核对'); return; }
+    if (import.meta.env.MODE === 'web') {
+      if (item?.status !== 'skipped' || !window.analyzeWeb) return;
+      try {
+        const result = await window.analyzeWeb('match', undefined, id);
+        setPending(result.pending);
+        recomputeStats();
+        const current = result.pending.find(p => p.id === id);
+        if (current?.status === 'pending') message.success('重新评分通过，已加入待确认。');
+        else message.warning(current?.error || '未通过筛选。');
+      } catch (error) {
+        message.warning(error instanceof Error ? error.message : '重新评分失败');
+      }
+      return;
+    }
     // 重置时一并清掉「探活判死」标记：用户既然主动重试，就应该重新走一遍判定，
     // 而不是顶着 closedDetectedAt 直接被下次出队再判死一次。
     updatePending(id, {
@@ -1087,7 +1127,7 @@ export default function Workbench() {
   // 用户以为坏了，只能去右侧浏览器工具栏找「开始投递」（另一个按钮、另一套条件）。
   // 现在两者语义对齐：本按钮 = 入队 + 启动引擎（引擎已在跑则无操作可做，故禁用）。
   const onOneClickDeliver = () => {
-    if (cloakBlocksDelivery()) return;
+    if (webReviewOnly || cloakBlocksDelivery()) return;
     const { next, count } = promoteApprovedToQueue(pending, useSettingsStore.getState().config);
     const queued = pending.filter((p) => p.status === 'approved_queue').length;
     if (!count && !queued) { message.info('队列里没有待投递的岗位'); return; }
@@ -1119,6 +1159,7 @@ export default function Workbench() {
   };
 
   const onRetryAllFailed = () => {
+    if (webReviewOnly) return;
     // needsReview（发送结果证据不足）不参与批量重试：可能其实已经发出，重试会造成重复消息。
     const retryable = pending.filter((p) => p.status === 'failed' && !p.riskBlocked && !p.needsReview);
     if (!retryable.length) { message.info('没有可重试的失败任务（需人工核对的岗位请单独确认后再重试）'); return; }
@@ -3076,6 +3117,9 @@ export default function Workbench() {
   const activeAll = useMemo(() => rankedAll.filter((p) => p.status !== 'sent'), [rankedAll]);
   // 「全部」走 activeAll（排除 sent）；选具体标签时走全量 rankedAll，保证「已投递」标签能正常筛出内容。
   const ranked = useMemo(() => {
+    if (import.meta.env.MODE === 'web' && filter === 'approved') return rankedAll.filter(p => p.status === 'approved' || p.status === 'approved_queue');
+    if (import.meta.env.MODE === 'web' && filter === 'unscored') return rankedAll.filter(p => p.status === 'skipped' && p.webReview);
+    if (import.meta.env.MODE === 'web' && filter === 'filtered') return rankedAll.filter(p => p.status === 'skipped' && !p.webReview);
     const base = filter === 'all' ? activeAll : rankedAll.filter((p) => p.status === filter);
     return showIgnored ? base : base.filter((p) => !isHiddenStatus(p.status));
   }, [activeAll, rankedAll, filter, showIgnored]);
@@ -3105,6 +3149,7 @@ export default function Workbench() {
   // 因此不会重复入库；放行后用户仍需走正常的「确认沟通」才会进投递队列。
   const onReleaseSkipped = (p: PendingItem) => {
     if (p.status !== 'skipped') return;
+    if (import.meta.env.MODE === 'web') { void onRetry(p.id); return; }
     updatePending(p.id, { status: 'pending', error: '', retryable: undefined });
     addLog('info', `已放行被跳过岗位：${cleanTitle(p.job?.title, p.job?.salary)}${p.job?.company ? ` @ ${p.job.company}` : ''}`);
     message.success('已退回「待确认」');
@@ -3133,7 +3178,7 @@ export default function Workbench() {
     setSelectedIds(allVisibleSelected ? new Set() : new Set(rankedFiltered.map((p) => p.id)));
   };
   const onBatchApprove = () => {
-    const targets = selectedVisible.filter((p) => p.status === 'pending');
+    const targets = selectedVisible.filter(canApprove);
     if (!targets.length) { message.info('所选岗位里没有「待确认」的，无需确认'); return; }
     Modal.confirm({
       title: `确认所选 ${targets.length} 个岗位？`,
@@ -3199,12 +3244,18 @@ export default function Workbench() {
   // 「已投递」总数：标签计数与「清理已投递」入口共用同一口径
   const sentTotal = pending.filter((p) => p.status === 'sent').length;
   const WB_FILTERS = [
+    ...(import.meta.env.MODE === 'web' ? [
+      { key: 'unscored', label: '待复核 ' + pending.filter(p => p.status === 'skipped' && p.webReview).length },
+      { key: 'filtered', label: '已过滤 ' + pending.filter(p => p.status === 'skipped' && !p.webReview).length },
+    ] : []),
     { key: 'all', label: `全部 ${visibleAllCount}` },
     { key: 'pending', label: `待确认 ${pending.filter((p) => p.status === 'pending').length}` },
+    ...(webReviewOnly ? [{ key: 'approved', label: '已确认 ' + deliverableCount }] : [
     { key: 'approved', label: `待投递 ${pending.filter((p) => p.status === 'approved').length}` },
     { key: 'approved_queue', label: `投递中 ${pending.filter((p) => p.status === 'approved_queue').length}` },
     { key: 'sent', label: `已投递 ${sentTotal}` },
     { key: 'failed', label: `失败 ${pending.filter((p) => p.status === 'failed').length}` },
+    ]),
   ];
 
   // ===== 岗位福利标签（welfareTag）=====
@@ -3390,7 +3441,11 @@ export default function Workbench() {
             <span className="wb-model-row__label">
               <RobotOutlined /> AI 模型
             </span>
-            <Select
+            {webReviewOnly ? (
+              <Text ellipsis={{ tooltip: config.model.model }}>
+                {config.model.apiKey ? config.model.model : '未配置，使用本地估分'}
+              </Text>
+            ) : <Select
               size="small"
               className="wb-model-row__select"
               popupMatchSelectWidth={false}
@@ -3418,8 +3473,8 @@ export default function Workbench() {
                   </div>
                 );
               }}
-            />
-            {activeModelProfile && !String(activeModelProfile.apiKey || '').trim() && (
+            />}
+            {!webReviewOnly && activeModelProfile && !String(activeModelProfile.apiKey || '').trim() && (
               // 左栏很窄，橙色 Tag 会把「管理」挤出卡片；这里用带提示的图标，宽度可控
               <Tooltip title="当前模型未填 API Key：AI 评分与打招呼语会回退到本地规则。点右侧「管理」补上即可。">
                 <ExclamationCircleOutlined className="wb-model-row__warn" />
@@ -3434,7 +3489,7 @@ export default function Workbench() {
                 setRoute('settings');
               }}
             >
-              管理
+              {webReviewOnly ? '查看' : '管理'}
             </Button>
           </div>
 
@@ -3499,7 +3554,7 @@ export default function Workbench() {
 
           {deliveryFailedCount > 0 && (
             <div style={{ marginTop: 8 }}>
-              <Button size="small" icon={<ReloadOutlined />} onClick={onRetryAllFailed}>全部重试失败任务</Button>
+              {!webReviewOnly && <Button size="small" icon={<ReloadOutlined />} onClick={onRetryAllFailed}>全部重试失败任务</Button>}
             </div>
           )}
 
@@ -3693,12 +3748,12 @@ export default function Workbench() {
               size="small"
               disabled={!skipCount}
               onClick={() => setSkipSummaryOpen(true)}
-              title="查看被过滤器跳过的岗位与依据，可把某一条放回「待确认」"
+              title={webReviewOnly ? '查看筛选原因并重新评分' : '查看被过滤器跳过的岗位与依据，可把某一条放回「待确认」'}
             >
               跳过汇总（{skipCount}）
             </Button>
             <div className="wb-filter-toolbar__right">
-              <Button size="small" type="primary" icon={<ThunderboltOutlined />} onClick={onOneClickDeliver} disabled={!deliverableCount || running} title={running ? '投递引擎已在运行' : '把队列里已确认的岗位立刻开始投递（与右侧「开始投递」同一引擎开关）'}>一键投递</Button>
+              <Button size="small" type="primary" icon={<ThunderboltOutlined />} onClick={onOneClickDeliver} disabled={import.meta.env.MODE === 'web' || !deliverableCount || running} title={import.meta.env.MODE === 'web' ? 'Web 预览版仅供人工审核' : running ? '投递引擎已在运行' : '把队列里已确认的岗位立刻开始投递（与右侧「开始投递」同一引擎开关）'}>一键投递</Button>
               <Button size="small" icon={<CheckOutlined />} onClick={onApproveAll}>批量确认</Button>
               <Button size="small" onClick={onRejectAll}>全部忽略</Button>
             </div>
@@ -3724,7 +3779,7 @@ export default function Workbench() {
         <div className="wb-sort-hint">
           <InfoCircleOutlined className="wb-sort-hint__icon" />
           <Text type="secondary" style={{ fontSize: 11, lineHeight: 1.4 }}>
-            {filter === 'sent'
+            {webReviewOnly ? '通过筛选的岗位进入待确认。确认只记录审核结果，不投递、不发送消息。' : filter === 'sent'
               ? `共 ${sentTotal} 个已投递岗位记录；可逐条删除，也可一次清理全部。`
               : '待确认岗位按 AI 匹配分从高到低排列；点「确认」即加入「投递中」队列，确认前可先修改求职招呼语（招呼语为空则无法确认）。'}
           </Text>
@@ -3753,11 +3808,12 @@ export default function Workbench() {
             <>
               {visibleJobs.map((p: PendingItem) => {
                 const chip = scoreChip(p.analysis?.score);
-                const st = isClosedJob(p)
+                const st = webReviewOnly && (p.status === 'approved' || p.status === 'approved_queue')
+                  ? { color: 'blue', label: '已确认' } : isClosedJob(p)
                   ? { color: 'default', label: '已关闭' }
                   : STATUS_TAG[p.status] || { color: 'default', label: p.status };
                 const dd = dueDiligenceTag(p.job?.dueDiligence);
-                const isPending = p.status === 'pending';
+                const isPending = canApprove(p);
                 const isExpanded = expandedIds.has(p.id);
                 // 元信息行只展示真实解析到的「公司 · 地点 · 薪资」；缺字段时整行不渲染，绝不显示占位/裸链接占位，
                 // 投递/招呼语依赖这些真实字段（见 overlay 权威解析），缺失即视为旧卡，需重新「加入任务」触发自愈补齐。
@@ -3829,7 +3885,7 @@ export default function Workbench() {
                         <div className="job-meta job-meta--wb">
                           {/* 首个标签 = AI 四种匹配度（档位：推荐/匹配/谨慎/不推荐，由 AI 四层整体裁决生成）；
                               旧数据缺 fitLevel 时降级为决策徽标（推荐/谨慎/不推荐），避免两枚「推荐」重复展示 */}
-                          {p.analysis && (
+                          {import.meta.env.MODE === 'web' && p.webReview ? <Tag color="orange">待复核</Tag> : p.analysis && (
                             <>
                               {p.analysis.fitLevel ? (
                                 <span className="job-fit-tag">{fitLevelLabel(p.analysis.fitLevel)}</span>
@@ -3909,7 +3965,7 @@ export default function Workbench() {
                         {p.analysis?.aiNote && <div className="job-ainote">{p.analysis.aiNote}</div>}
                         {p.deliveryGreeting || p.analysis?.greeting ? (
                           <div className="job-greeting-editor">
-                            <div className="job-greeting-label">{isPending ? '将以求职者身份发送，可直接修改' : '已生成的招呼语，可编辑后重新使用'}</div>
+                            <div className="job-greeting-label">{webReviewOnly ? '招呼语草稿，仅供审核' : isPending ? '将以求职者身份发送，可直接修改' : '已生成的招呼语，可编辑后重新使用'}</div>
                             <GreetingEditor
                               value={p.deliveryGreeting || p.analysis?.greeting || ''}
                               onCommit={(v) => updatePending(p.id, { deliveryGreeting: v })}
@@ -3959,7 +4015,7 @@ export default function Workbench() {
                       </div>
                     ) : null}
                     {/* 待核实：把「为什么不确定」说清楚，并给出两条人工出口（绝不自动重发） */}
-                    {p.needsReview && (() => {
+                    {!webReviewOnly && p.needsReview && (() => {
                       const meta = REVIEW_REASON_META[p.reviewReason || 'no_bubble'];
                       return (
                         <div className="job-review">
@@ -3983,7 +4039,7 @@ export default function Workbench() {
                         // ===== 待确认：唯一可「确认沟通」的态（无招呼语会被 onApprove 拒绝）=====
                         <>
                           <div className="job-actions-right">
-                            <Button size="small" type="primary" icon={<CheckOutlined />} onClick={() => onApprove(p.id)}>确认沟通</Button>
+                            <Button size="small" type="primary" icon={<CheckOutlined />} onClick={() => onApprove(p.id)}>{webReviewOnly ? '确认保留' : '确认沟通'}</Button>
                           </div>
                           <div className="job-actions-left">
                             <Tooltip title={JOB_ACTION_TIPS.openInApp}><Button size="small" icon={<EyeOutlined />} onClick={() => openJobByEngine(p.job)}>打开</Button></Tooltip>
@@ -4016,7 +4072,9 @@ export default function Workbench() {
                               // 失败等非终态：允许重新投递（回到投递队列）。
                               // 不再叫「批准」——该岗位已确认过，此时只是重跑投递，叫「重试」才不会
                               // 与待确认卡的「确认沟通」混淆（用户反馈：已确认的岗位还显示「批准」很怪）。
-                              <Tooltip title={JOB_ACTION_TIPS.retry}><Button size="small" type="primary" icon={<ReloadOutlined />} onClick={() => onRetry(p.id)}>重试</Button></Tooltip>
+                              import.meta.env.MODE === 'web' ? (
+                                p.status === 'skipped' && <Button size="small" icon={<ReloadOutlined />} onClick={() => void onRetry(p.id)}>重新评分</Button>
+                              ) : <Tooltip title={JOB_ACTION_TIPS.retry}><Button size="small" type="primary" icon={<ReloadOutlined />} onClick={() => onRetry(p.id)}>重试</Button></Tooltip>
                             )}
                           </div>
                           <div className="job-actions-right">
@@ -4111,7 +4169,7 @@ export default function Workbench() {
                           {p.error || '（无依据记录）'}
                         </div>
                       </div>
-                      <Button size="small" onClick={() => onReleaseSkipped(p)}>放行</Button>
+                      <Button size="small" onClick={() => onReleaseSkipped(p)}>{import.meta.env.MODE === 'web' ? '重新评分' : '放行'}</Button>
                     </div>
                   ))}
                 </div>

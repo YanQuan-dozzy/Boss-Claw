@@ -35,6 +35,7 @@ const Resume = lazy(() => import('./pages/Resume'));
 const Directions = lazy(() => import('./pages/Directions'));
 const Tasks = lazy(() => import('./pages/Tasks'));
 const ScheduleTasks = lazy(() => import('./pages/ScheduleTasks'));
+const WebSchedule = lazy(() => import('./pages/WebSchedule'));
 const Stats = lazy(() => import('./pages/Stats'));
 const OpenClaw = lazy(() => import('./pages/OpenClaw'));
 const AutoChat = lazy(() => import('./pages/AutoChat'));
@@ -181,7 +182,7 @@ export default function App() {
     const run = async () => {
       try {
         const cur = localStorage.getItem('bossclaw-data-version');
-        if (cur !== DATA_VERSION) {
+        if (import.meta.env.MODE !== 'web' && cur !== DATA_VERSION) {
           // issue #10：clearAllData 现在还要删 <userData>/queue/ 的队列文件（异步），
           // 必须等它完成再 reload，否则新进程可能从旧文件里把队列读回来
           await clearAllData();
@@ -198,6 +199,7 @@ export default function App() {
   // 启动即实时探测本地桥接状态（不依赖持久化、不依赖进入 OpenClaw 页），
   // 之后每 15 秒心跳一次，确保「未连接」时不会误显示「已连接」
   const checkBridge = useCallback(async () => {
+    if (import.meta.env.MODE === 'web') return;
     try {
       const s = await bridgeStatus();
       useAppStore.getState().setBridgeStatus(s.ok ? 'connected' : 'disconnected');
@@ -301,13 +303,14 @@ export default function App() {
 
   // 启动 5 分钟本地备份心跳（脏检查写盘）
   useEffect(() => {
+    if (import.meta.env.MODE === 'web') return;
     const stopBackup = startLocalBackup();
     return () => stopBackup();
   }, []);
 
   // 启动全局定时任务调度器（应用运行期间按设定时刻触发投递/采集/备份）
   useEffect(() => {
-    startScheduler();
+    if (import.meta.env.MODE !== 'web') startScheduler();
   }, []);
 
   // 一次性迁移：老用户 config.batchDelivery（早中晚分批）已退役，
@@ -397,10 +400,16 @@ export default function App() {
                       {key === 'resume' && <Resume />}
                       {key === 'directions' && <Directions />}
                       {key === 'tasks' && <Tasks />}
-                      {key === 'schedule' && <ScheduleTasks />}
+                      {import.meta.env.MODE === 'web' && ['autochat', 'openclaw'].includes(key) && (
+                        <section className="settings-section-card" role="note">
+                          <h2>此功能需要桌面版</h2>
+                          <p>Web 预览版支持手动浏览、岗位分析和待确认队列。自动沟通和 OpenClaw 面板仍需桌面版。</p>
+                        </section>
+                      )}
+                      {key === 'schedule' && (import.meta.env.MODE === 'web' ? <WebSchedule visible={activeRoute === 'schedule'} /> : <ScheduleTasks />)}
                       {key === 'stats' && <Stats />}
-                      {key === 'openclaw' && <OpenClaw />}
-                      {key === 'autochat' && <AutoChat />}
+                      {key === 'openclaw' && import.meta.env.MODE !== 'web' && <OpenClaw />}
+                      {key === 'autochat' && import.meta.env.MODE !== 'web' && <AutoChat />}
                       {key === 'assistant' && <JobAssistant />}
                       {key === 'mockInterview' && <MockInterview isVisible={activeRoute === 'mockInterview'} />}
                       {key === 'settings' && <Settings isVisible={activeRoute === 'settings'} />}

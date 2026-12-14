@@ -181,7 +181,10 @@ export const useAppStore = create<AppState>()(
         setRoute: (r) => set({ activeRoute: r }),
         setSettingsTab: (t) => set({ settingsTab: t }),
         openSettings: (t) => set({ settingsTab: t, activeRoute: 'settings' }),
-        setAutoAssist: (v) => set({ autoAssist: v, engineStatus: deriveEngineStatus(v) }),
+        setAutoAssist: (v) => {
+          if (import.meta.env.MODE === 'web' && v) return;
+          set({ autoAssist: v, engineStatus: deriveEngineStatus(v) });
+        },
         setBridgeStatus: (s) =>
           set((state) => ({
             bridgeStatus: s,

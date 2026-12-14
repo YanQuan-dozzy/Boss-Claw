@@ -1064,7 +1064,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
               onChange={(v) => setConfig({ executionMode: v as 'auto' | 'review' })}
               options={[
                 { label: '人工确认 (半自动)', value: 'review' },
-                { label: '全自动投递', value: 'auto' },
+                { label: '全自动投递', value: 'auto', disabled: import.meta.env.MODE === 'web' },
               ]}
             />
             <Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0, fontSize: 13 }}>
@@ -1957,7 +1957,11 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
       ),
       children: (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div className="settings-section-card">
+          {import.meta.env.MODE === 'web' ? (
+            <div className="settings-section-card">
+              <strong>服务端模型</strong> · {llmReady ? config.model.model : '未配置'}
+            </div>
+          ) : <div className="settings-section-card">
             <div className="settings-section-header">
               <div className="settings-section-header__title">
                 <div className="section-icon-box">
@@ -2119,7 +2123,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
             <Paragraph type="secondary" style={{ marginTop: 14, marginBottom: 0, fontSize: 13 }}>
               🔒 API Key 保存在本机 localStorage（<strong>明文存储，应用未做额外加密</strong>），仅用于直连你在上方配置的模型服务商，绝不会上传至第三方服务器；请避免在共用设备上使用。未配置时职业画像与岗位匹配将自动回退到本地规则初稿。
             </Paragraph>
-          </div>
+          </div>}
 
           <ModelProfileModal
             open={modelModalOpen}
@@ -2804,7 +2808,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
             设置中心
           </h1>
           <p className="page-sub">
-            偏好设置、LLM 大模型接入、求职过滤规则与数据备份。所有数据均安全保存在本机。
+            {import.meta.env.MODE === 'web' ? '简历和求职偏好保存在服务器。模型由服务器配置，使用 AI 时将向该模型发送相关内容。' : '偏好设置、LLM 大模型接入、求职过滤规则与数据备份。所有数据均安全保存在本机。'}
           </p>
         </div>
 
