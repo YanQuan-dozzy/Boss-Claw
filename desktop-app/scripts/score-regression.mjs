@@ -112,6 +112,7 @@ const {
   meetsHrActivityFilter,
   extractSalaryMentions,
   collectFaultScope,
+  degreeRequirementReminder,
 } = mod;
 
 try {
@@ -134,49 +135,59 @@ try {
     (blocks) => blocks.length === 0
   );
 
-  // ===== 二、硬约束：学历不达标必须真的拦下来（硬性设置不可突破）=====
+  // ===== 二、学历：不再硬拦截，改为岗位卡「学历提醒」=====
+  // 口径变更：简历里的学历表述存在不确定性（机构名/正文里的学历词），硬拦截判错会让合适岗位
+  // 永久进不了队列。现在学历只影响 education 维度分 + 岗位卡提醒标签，是否投递由用户决定。
+  const bachelorProfileForDegree = () => ({
+    ...baseProfile(),
+    facts: { ...baseProfile().facts, education: ['XX大学 计算机科学与技术 本科'] },
+  });
   checkNoThrow(
-    'JD 要求硕士 + 画像本科 → 命中学历硬约束',
-    () => {
-      const profile = { ...baseProfile(), facts: { ...baseProfile().facts, education: ['XX大学 计算机科学与技术 本科'] } };
-      const job = baseJob({ description: '岗位要求硕士及以上学历，负责后端服务开发' });
-      return computeLocalMatch(job, profile, {}).hardBlocks;
-    },
-    (blocks) => blocks.length > 0 && blocks.some((b) => /学历/.test(b))
+    'JD 要求硕士 + 画像本科 → 不再命中学历硬约束',
+    () => computeLocalMatch(baseJob({ description: '岗位要求硕士及以上学历，负责后端服务开发' }), bachelorProfileForDegree(), {}).hardBlocks,
+    (blocks) => !blocks.some((b) => /学历/.test(b))
   );
   checkNoThrow(
-    '存在硬约束时，兜底分被压到 35 以内',
-    () => {
-      const profile = { ...baseProfile(), facts: { ...baseProfile().facts, education: ['XX大学 计算机科学与技术 本科'] } };
-      const job = baseJob({ description: '岗位要求硕士及以上学历，负责后端服务开发' });
-      return enhancedLocalScore(job, profile, {});
-    },
+    'JD 要求硕士 + 画像本科 → 学历维仍被压低（30 分），参与评分而不是拦截',
+    () => computeLocalMatch(baseJob({ description: '岗位要求硕士及以上学历，负责后端服务开发' }), bachelorProfileForDegree(), {}).dimensions.education,
+    (v) => v === 30
+  );
+  checkNoThrow(
+    'JD 要求硕士 + 画像本科 → 返回学历提醒（要求 3 / 画像 2）',
+    () => degreeRequirementReminder(baseJob({ description: '岗位要求硕士及以上学历，负责后端服务开发' }), bachelorProfileForDegree()),
+    (r) => r && r.required === 3 && r.profileLevel === 2 && /学历提醒/.test(r.label) && /不(?:再)?参与硬拦截/.test(r.detail)
+  );
+  checkNoThrow(
+    '真正的硬约束仍会把兜底分压到 35 以内（以「排除猎头」为例）',
+    () => enhancedLocalScore(baseJob({ isHeadhunter: true }), bachelorProfileForDegree(), { excludeHeadhunters: true }),
     (v) => typeof v === 'number' && v <= 35
   );
 
-  // ===== 三、学历：只认硬约束 + 教育经历行，不被正文里的学历词带跑 =====
+  // ===== 三、学历提醒口径：只认硬约束 + 教育经历行，不被正文里的学历词带跑 =====
   // 旧实现把整个 facts JSON 交给 extractDegree（取最高档）→ 项目行出现「协助博士生调研」
-  // 就把画像判成博士 → 岗位要求硕士也不拦（漏拦，学历硬设置失效）。
+  // 就把画像判成博士 → 学历提醒失效。
   checkNoThrow(
-    '正文含「博士」但教育经历为本科 → 学历仍按本科判定，要求硕士时命中硬约束',
+    '正文含「博士」但教育经历为本科 → 提醒仍按画像本科（2）判定',
     () => {
       const profile = {
         ...baseProfile(),
         facts: { ...baseProfile().facts, education: ['XX大学 计算机科学与技术 本科'], projects: ['协助博士生完成实验数据整理'] },
       };
-      const job = baseJob({ description: '岗位要求硕士及以上学历，负责后端服务开发' });
-      return computeLocalMatch(job, profile, {}).hardBlocks;
+      return degreeRequirementReminder(baseJob({ description: '岗位要求硕士及以上学历，负责后端服务开发' }), profile);
     },
-    (blocks) => blocks.some((b) => /学历/.test(b))
+    (r) => r && r.required === 3 && r.profileLevel === 2
   );
   checkNoThrow(
-    '画像完全没有学历信息时不误拦（profileDegreeLevel = 0）',
+    '画像完全没有学历信息 → 不硬拦，但提醒标注「画像未填」（profileLevel = 0）',
     () => {
       const profile = { ...baseProfile(), facts: { ...baseProfile().facts, projects: ['协助博士生完成实验数据整理'] } };
       const job = baseJob({ description: '岗位要求本科及以上学历' });
-      return computeLocalMatch(job, profile, {}).hardBlocks;
+      return {
+        blocks: computeLocalMatch(job, profile, {}).hardBlocks.filter((b) => /学历/.test(b)),
+        reminder: degreeRequirementReminder(job, profile),
+      };
     },
-    (blocks) => !blocks.some((b) => /学历/.test(b))
+    (r) => r.blocks.length === 0 && r.reminder && r.reminder.required === 2 && r.reminder.profileLevel === 0
   );
 
   // ===== 三之二、JD 学历要求解析：不得把「及以上」升档，不得采信「优先」与薪酬福利句 =====
@@ -187,40 +198,40 @@ try {
     facts: { ...baseProfile().facts, education: ['XX大学 计算机科学与技术 本科'] },
   });
   checkNoThrow(
-    '「本科及以上学历在读（本科大四、研究生优先）」+ 画像本科 → 不得命中学历硬约束',
-    () => computeLocalMatch(baseJob({ description: '任职要求：本科及以上学历在读（本科大四、研究生优先），计算机、软件工程等相关专业' }), bachelorProfile(), {}).hardBlocks,
-    (blocks) => !blocks.some((b) => /学历/.test(b))
+    '「本科及以上学历在读（本科大四、研究生优先）」+ 画像本科 → 不提示学历差距',
+    () => degreeRequirementReminder(baseJob({ description: '任职要求：本科及以上学历在读（本科大四、研究生优先），计算机、软件工程等相关专业' }), bachelorProfile()),
+    (r) => r === null
   );
   checkNoThrow(
-    '「本科及以上 + 福利段『硕士研究生实习薪资 3500 元/月』」+ 画像本科 → 不得命中学历硬约束',
+    '「本科及以上 + 福利段『硕士研究生实习薪资 3500 元/月』」+ 画像本科 → 不提示学历差距',
     () => {
       const desc = '任职要求：\n1、本科及以上，计算机相关专业优先;熟悉 AI 辅助编程者优先;\n薪酬福利：\n1、实习薪资标准：本科生实习薪资为 3000 元/月;硕士研究生实习薪资为 3500 元/月。';
-      return computeLocalMatch(baseJob({ description: desc }), bachelorProfile(), {}).hardBlocks;
+      return degreeRequirementReminder(baseJob({ description: desc }), bachelorProfile());
     },
-    (blocks) => !blocks.some((b) => /学历/.test(b))
+    (r) => r === null
   );
   checkNoThrow(
-    '「硕士优先」不是硬性要求 → 画像本科不拦',
-    () => computeLocalMatch(baseJob({ description: '岗位职责：后端开发。任职要求：本科及以上学历，硕士研究生优先' }), bachelorProfile(), {}).hardBlocks,
-    (blocks) => !blocks.some((b) => /学历/.test(b))
+    '「硕士优先」不是硬性要求 → 画像本科不提示学历差距',
+    () => degreeRequirementReminder(baseJob({ description: '岗位职责：后端开发。任职要求：本科及以上学历，硕士研究生优先' }), bachelorProfile()),
+    (r) => r === null
   );
   checkNoThrow(
-    '「本科以上」漏判修复：画像大专 + JD 要求本科以上 → 必须拦下',
+    '「本科以上」漏判修复：画像大专 + JD 要求本科以上 → 提示学历差距（要求 2 / 画像 1）',
     () => {
       const profile = { ...baseProfile(), facts: { ...baseProfile().facts, education: ['XX学院 软件技术 大专'] } };
-      return computeLocalMatch(baseJob({ description: '任职要求：本科以上学历，负责后端服务开发' }), profile, {}).hardBlocks;
+      return degreeRequirementReminder(baseJob({ description: '任职要求：本科以上学历，负责后端服务开发' }), profile);
     },
-    (blocks) => blocks.some((b) => /学历/.test(b))
+    (r) => r && r.required === 2 && r.profileLevel === 1
   );
   checkNoThrow(
-    '真正的「硕士及以上」要求仍必须拦下（不得被新口径放过）',
-    () => computeLocalMatch(baseJob({ description: '任职要求：硕士及以上学历，计算机相关专业' }), bachelorProfile(), {}).hardBlocks,
-    (blocks) => blocks.some((b) => /学历/.test(b))
+    '真正的「硕士及以上」要求 → 提示学历差距（要求 3 / 画像 2）',
+    () => degreeRequirementReminder(baseJob({ description: '任职要求：硕士及以上学历，计算机相关专业' }), bachelorProfile()),
+    (r) => r && r.required === 3 && r.profileLevel === 2
   );
   checkNoThrow(
     '「学历不限」不构成要求',
-    () => computeLocalMatch(baseJob({ description: '任职要求：学历不限，有相关经验即可' }), bachelorProfile(), {}).hardBlocks,
-    (blocks) => !blocks.some((b) => /学历/.test(b))
+    () => degreeRequirementReminder(baseJob({ description: '任职要求：学历不限，有相关经验即可' }), bachelorProfile()),
+    (r) => r === null
   );
 
   // ===== 四、城市反选：跨省同名城市不得互相误杀 =====

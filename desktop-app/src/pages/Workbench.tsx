@@ -33,6 +33,7 @@ import { LogConsole } from '@/components/LogConsole';
 import { rerankPending, promoteApprovedToQueue } from '@/lib/bossclaw/priority';
 import { summarizeSkipped, skippedTotal } from '@/lib/bossclaw/skipSummary';
 import { analyzeJob, resolveQueueMinScore } from '@/lib/bossclaw/matching';
+import { degreeRequirementReminder } from '@/lib/bossclaw/jobMatch';
 import { fitLevelLabel } from '@/lib/bossclaw/fitLevel';
 import { isLocationExcluded } from '@/lib/bossclaw/locationFilter';
 import { isCompanyExcluded } from '@/lib/bossclaw/companyFilter';
@@ -3310,6 +3311,19 @@ export default function Workbench() {
     return node;
   }, []);
 
+  // 学历提醒（不拦截）：JD 明确要求高于画像学历时出标签，是否投递由用户决定。
+  // 口径唯一权威：jobMatch.ts::degreeRequirementReminder。
+  const degreeReminderTag = (p: PendingItem) => {
+    if (!p.job) return null;
+    const reminder = degreeRequirementReminder(p.job, profile);
+    if (!reminder) return null;
+    return (
+      <Tooltip title={reminder.detail}>
+        <span className="job-info-chip job-info-chip--purple">{reminder.label}</span>
+      </Tooltip>
+    );
+  };
+
   const interviewModeTag = (p: PendingItem) => {
     const mode = p.job?.interviewMode;
     if (mode !== 'online' && mode !== 'offline') return null;
@@ -3851,6 +3865,7 @@ export default function Workbench() {
                           )}
                           {welfareTag(p)}
                           {interviewModeTag(p)}
+                          {degreeReminderTag(p)}
                           {/* 工商摘要（只读公司主页字段）：注销/吊销等状态一眼可见，正常态则显示注册资本 */}
                           {p.job?.companyProfile && bizProfileTag(p.job.companyProfile) ? (
                             <Tooltip title="来自招聘平台公司主页的工商信息（只读公开字段），只做提示，不影响是否投递">

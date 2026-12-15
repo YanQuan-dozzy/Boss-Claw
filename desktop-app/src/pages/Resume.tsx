@@ -373,7 +373,7 @@ export default function Resume() {
       const p = useDataStore.getState().profile;
       const job: JobMeta = { title: testJobTitle.trim() || '测试岗位', description: testJobDesc.trim(), company: '' };
       // 复用工作台同一分析链路（同提示词、同校验），保证预览与工作台真实生成一致；
-      // 但预览只验证「提示词 → 招呼语」，测试岗位命中学历/求职类型等本地硬条件时不早退，
+      // 但预览只验证「提示词 → 招呼语」，测试岗位命中求职类型/地点等本地硬条件时不早退，
       // 否则恒回退本地规则、看不到提示词效果。
       const analysis = await analyzeJob(job, p, text, config, config.model, trimmed || undefined, {
         skipHardBlockShortCircuit: true,

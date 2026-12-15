@@ -387,7 +387,7 @@ export async function analyzeJob(
   opts?: {
     /**
      * 简历中心的「招呼语提示词预览」专用：跳过本地硬条件短路（不拦截、不发 AI 的早退）。
-     * 预览只验证提示词产出，测试岗位常命中学历/求职类型等硬条件；若照常早退会恒回退本地规则，
+     * 预览只验证提示词产出，测试岗位常命中求职类型/地点/薪资下限等硬条件；若照常早退会恒回退本地规则，
      * 用户永远看不到提示词效果。工作台/采集链路不传该参数，行为不变。
      */
     skipHardBlockShortCircuit?: boolean;
@@ -423,12 +423,13 @@ export async function analyzeJob(
   // 打招呼语统一口径全文（供长度不达标时的独立重写再生成复用）：技能正文 > 简历中心输入框内容 > 内置默认。
   const greetingInstruction = greetingsSkill || inputGreeting || DEFAULT_ANALYZE_GREETING_INSTRUCTIONS;
   // 本地确定性多维匹配（deal-breaker 硬约束 + 可解释维度 + 兜底分），先于 AI 计算：
-  //   - 硬约束不依赖模型判断，信息充分即拦截（学历/经验/地点/求职类型/黑名单/猎头/外部网申/面试方式）；
+  //   - 硬约束不依赖模型判断，信息充分即拦截（经验/地点/求职类型/黑名单/猎头/外部网申/面试方式）；
+  //     学历**不硬拦截**，只在岗位卡出「学历提醒」标签（degreeRequirementReminder），是否投递由用户决定；
   //   - 维度分（技能/方向/地点/薪资/学历/经验）用于 UI 可解释展示与 AI 分校准；
   //   - 缺口判定同时纳入简历原文（简历里的技能表述可能只写在经历行、未落入结构化 facts，
   //     只查画像会误报缺失——如「熟练使用 ChatGPT/Claude/Cursor」）。
   const local = computeLocalMatch(job, profile, config, resumeText);
-  // 本地硬拦快筛前置：确定性硬约束命中（黑名单/城市反选/求职类型/学历经验不足/外部网申/面试方式/猎头…
+  // 本地硬拦快筛前置：确定性硬约束命中（黑名单/城市反选/求职类型/外部网申/面试方式/猎头/薪资下限…
   // 见 computeLocalMatch hardBlocks 清单）→ 结果必然 reject（score ≤35，属不推荐档 0-49 的低端），
   // AI 无任何裁决余地 → 直接返回本地确定性结果、不发 AI。
   // 此前仅靠 skipGreetingNote 省掉 hardBlock 岗位的 greeting 输出 token，评分请求仍全量消耗——
@@ -539,7 +540,7 @@ ${untrustedJobSection(parts.jobJson)}${localAnchorSection}`,
     return result as JobAnalysis;
   }
   // ---- 本地确定性结果与 AI 结果融合 ----
-  // 1. 本地硬约束并入（去重）：AI 可能遗漏的确定性拦截（黑名单/地点排除/求职类型/学历经验/外部网申/面试方式）
+  // 1. 本地硬约束并入（去重）：AI 可能遗漏的确定性拦截（黑名单/地点排除/求职类型/外部网申/面试方式）
   const aiBlocks = Array.isArray(result.hardBlocks) ? result.hardBlocks.map((b: unknown) => String(b)) : [];
   const mergedBlocks = [...new Set([...aiBlocks, ...local.hardBlocks])];
   result.hardBlocks = mergedBlocks;

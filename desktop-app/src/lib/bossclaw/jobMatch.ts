@@ -270,6 +270,43 @@ function jdRequiredDegreeLevel(job: JobMeta): number | null {
   return required > 0 ? required : null;
 }
 
+/**
+ * 学历要求提醒（**不参与硬拦截**）：JD 明确要求高于画像学历时返回，供岗位卡展示。
+ *
+ * 为什么不再硬拦截：简历里的学历表述常被机构名/正文干扰（口径见 buildLocalProfile），
+ * 硬拦截一旦判错就会让合适岗位永久进不了队列，且用户只看到「被拦下」看不到差距。
+ * 改为工作台岗位卡上的「学历提醒」标签：岗位照常评分与投递，是否投递由用户决定。
+ */
+export interface DegreeReminder {
+  /** JD 明确要求的学历等级（1 大专 / 2 本科 / 3 硕士 / 4 博士） */
+  required: number;
+  /** 画像学历等级（0 = 未填 / 无法判定） */
+  profileLevel: number;
+  /** 卡片上的短标签 */
+  label: string;
+  /** 悬停说明（写明差距与「不拦截」口径） */
+  detail: string;
+}
+
+export function degreeRequirementReminder(job: JobMeta, profile: Profile | null): DegreeReminder | null {
+  const required = jdRequiredDegreeLevel(job);
+  if (required == null) return null;
+  // 画像学历口径与硬约束判定一致：优先「求职条件里显式填写的学历」，否则看教育经历行
+  const profileText =
+    String(profile?.hardConstraints?.degree || '').trim() ||
+    normalizeStringList(profile?.facts?.education, 8).join(' ');
+  const profileLevel = degreeLevel(profileText);
+  if (profileLevel >= required) return null;
+  return {
+    required,
+    profileLevel,
+    label: `学历提醒：要求${levelName(required)}`,
+    detail: `岗位 JD 明确要求${levelName(required)}及以上，画像学历为${
+      profileLevel ? levelName(profileLevel) : '未填写（可在简历中心补全）'
+    }。学历不再参与硬拦截：岗位照常评分与投递，是否投递由你决定。`,
+  };
+}
+
 // ===== 岗位求职类型判定（实习/全职）=====
 type JobEmploymentType = 'intern' | 'fulltime' | 'unknown';
 function jobEmploymentType(job: JobMeta): JobEmploymentType {
@@ -570,22 +607,14 @@ function collectHardBlocksFromCtx(ctx: LocalMatchContext): string[] {
       }
       return null;
     },
-    // 6. 学历不足（JD 明确要求更高学历）
-    //    画像学历口径：只认「画像硬约束里显式填写的学历」与「教育经历行的学历词」。
-    //    旧实现把整个 facts JSON 交给 extractDegree 并取最高学历，两条错都由此而来：
-    //      ① 漏拦——项目/经历行出现「协助博士生调研」→ 画像被判为博士 → 岗位要求硕士也不拦；
-    //      ② 误拦——技能/项目行出现「本科及以上优先」→ 大专求职者被判为本科。
-    //    学历是用户硬设置，判错任一方向都会让设置失效，故收窄到真正承载学历的字段。
-    () => {
-      if (ctx.requiredDegree == null || ctx.profileDegreeLevel <= 0 || ctx.requiredDegree <= ctx.profileDegreeLevel) return null;
-      return `岗位要求学历不低于「${levelName(ctx.requiredDegree)}」，画像学历为「${profile?.hardConstraints?.degree || levelName(ctx.profileDegreeLevel)}」`;
-    },
-    // 7. 外部网申（对齐 job-priority 的 -6000 口径，提升为硬拦截）
+    // 6. 外部网申（对齐 job-priority 的 -6000 口径，提升为硬拦截）
+    //    学历不足**不再硬拦截**：简历学历表述存在不确定性，硬拦截判错会让合适岗位永久进不了队列。
+    //    改为岗位卡「学历提醒」标签（degreeRequirementReminder），岗位照常评分与投递，由用户决定。
     () =>
       /外部网申|立即网申|去网申/.test(`${job.applicationMode || ''} ${job.cardText || ''}`)
         ? '岗位为外部网申，需跳转第三方系统，不纳入投递队列'
         : null,
-    // 8. 面试方式冲突（设置 → 仅线上/仅线下）
+    // 7. 面试方式冲突（设置 → 仅线上/仅线下）
     //    以本地关键字实时判定为准（单一来源），未在说明中明确披露的岗位一律判为「合格」，不据以拦截。
     () => {
       const imFilter = config?.interviewModeFilter || 'any';
@@ -596,7 +625,7 @@ function collectHardBlocksFromCtx(ctx: LocalMatchContext): string[] {
       const wanted = imFilter === 'online' ? '线上' : '线下';
       return `岗位要求${required}面试，与设定的「仅${wanted}」冲突`;
     },
-    // 9. 最低薪资（设置 → 元/天 或 元/月；0 表示不限）
+    // 8. 最低薪资（设置 → 元/天 或 元/月；0 表示不限）
     //    将岗位任意薪资口径折算为「元/天」或「元/月」后低于阈值即硬拦截，确保不合理低薪岗位不进入投递队列。
     //    面议 / 无薪资岗位无法折算，按「无薪资信号」处理、不拦截（与 salaryPriority 口径一致）。
     () => {
@@ -619,7 +648,7 @@ function collectHardBlocksFromCtx(ctx: LocalMatchContext): string[] {
       }
       return null;
     },
-    // 10. JD 截止日期已过（设置 → 排除已过截止日期岗位）
+    // 9. JD 截止日期已过（设置 → 排除已过截止日期岗位）
     //     触发源是猎聘 JD 正文末尾的「截止日期：YYYY年MM月DD日」字段（口径见 jobExpiry.ts 唯一权威）。
     //     只在 JD **显式写了**截止日期时才判定；未写 / 日期不可解析（如「长期有效」「招满即止」）→ 放行，
     //     避免把绝大多数不写截止日期的岗位误拦。截止日当天仍算有效。
