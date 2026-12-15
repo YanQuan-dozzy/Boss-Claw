@@ -12,10 +12,16 @@ import { transform } from 'esbuild';
 const require = createRequire(import.meta.url);
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const source = readFileSync(join(root, 'electron/preload/webview.cjs'), 'utf8');
+// 出站闸门的纯函数实现（electron/lib/outbound-text.cjs）：platformApply 在填写页面前会调用它，
+// 但注入段只截 webview 的几个片段、拿不到 require —— 这里按源码原样搬进来，保证口径一致。
+const outboundSource = readFileSync(join(root, 'electron/lib/outbound-text.cjs'), 'utf8');
+const outboundSection = outboundSource.slice(outboundSource.indexOf('const MAX_TEXT'), outboundSource.indexOf('module.exports'));
 const A = require(join(root, 'electron/preload/platform-adapters.cjs'));
 const IM = require(join(root, 'electron/preload/liepin-im.cjs'));
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 const injected = [
+  outboundSection,
+  section('function gateOutboundText', '// ===== 防重复注入保护'),
   section('function visible(el)', '// 原始文本行'),
   section('const all = (sel', 'async function waitFor'),
   section('const PLATFORM_NORM', '// ===== 智联「继续沟通」入口'),
@@ -223,6 +229,9 @@ for (const response of [{ ok: false, stage: 'failed', needsReview: true, error: 
     useAppStore: { getState: () => ({ autoAssist: true }) },
     handleDelivered: () => calls.delivered++, updatePending: (_id, data) => calls.statuses.push(data.status),
     recomputeStats: () => {}, pauseAssist: () => calls.paused++, requestRunNext: () => calls.next++,
+    // 失败分支的落库字段依赖这几个模块级能力：诊断流水 / 待核实归因 / 事件上报 / 风控收口。
+    applyTraceRef: { current: [] }, buildDiagnostics: () => [], classifyReviewReason: () => 'unknown',
+    bridgeEvent: () => {}, handleRisk: () => {},
   });
   vm.runInContext(compiled.code, context);
   await context.deliverNonBoss({ id: 'test', deliveryGreeting: greeting, job: { platform: 'liepin', title: '测试岗位' } }, 'https://www.liepin.com/job/1.shtml');
