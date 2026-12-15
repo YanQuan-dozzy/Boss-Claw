@@ -143,8 +143,12 @@ export function buildLocalProfile(resumeText: string, reason = '', failureKind =
   // 「协助博士生调研」「本科及以上优先」这类**非本人学历**表述时会把学历判高，而 hardConstraints.degree
   // 正是下游「学历不足」硬约束的判定依据（判高 → 该硬设置永久失效，判低 → 符合条件的岗位被误拦）。
   // 教育行未给出学历词时才回退全文，避免漏判。
-  const eduDegree = extractDegree(education.join(' '));
-  const degree = eduDegree !== '不限' ? eduDegree : extractDegree(text);
+  // 另外，「研究生实验室 / 博士团队」这类**机构名**里的学历词不是本人学历：经历过「聊城大学研究生
+  // 实验室」会被判成硕士，因此先剔除这些复合词再抽取。
+  const orgDegreeName = /(研究生|硕士|博士)(实验室|研究院|研究所|研究中心|中心|团队|课题组|项目组|工作站)/g;
+  const withoutOrgName = (value: string) => value.replace(orgDegreeName, '');
+  const eduDegree = extractDegree(withoutOrgName(education.join(' ')));
+  const degree = eduDegree !== '不限' ? eduDegree : extractDegree(withoutOrgName(text));
   const locations = extractLocations(text);
   const internship = isStudentResume(text);
   const employmentTypes = internship ? ['实习', '校招'] : ['全职'];

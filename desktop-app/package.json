@@ -55,6 +55,7 @@
     "test:attribution": "node scripts/outcome-attribution-regression.mjs",
     "test:calibration": "node scripts/calibration-regression.mjs",
     "test:resume-checkup": "node scripts/resume-checkup-regression.mjs",
+    "test:profile-facts": "node scripts/profile-facts-regression.mjs",
     "test:followup": "node scripts/followup-regression.mjs",
     "test:control-schema": "node scripts/control-schema-regression.mjs",
     "test:story-bank": "node scripts/story-bank-regression.mjs",
