@@ -8,7 +8,7 @@
 
 [这是什么](#这是什么) · [快速开始](#快速开始) · [使用流程](#使用流程) · [核心能力](#核心能力) · [能力规模](#当前能力规模) · [适合谁](#适合谁与不适合谁) · [架构](#架构与布局) · [安全边界](#安全与使用边界) · [Agent 接入](#外部-agent-接入可选控制桥--mcp--代答) · [桌面版说明](desktop-app/README.md) · [Wiki](https://github.com/YanQuan-dozzy/Boss-Claw/wiki)
 
-![Version](https://img.shields.io/badge/version-v2.6.4-078A83)
+![Version](https://img.shields.io/badge/version-v2.6.5-078A83)
 ![Electron](https://img.shields.io/badge/Electron-%5E42-47848F)
 ![React](https://img.shields.io/badge/React-18-61DAFB)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6)
@@ -20,7 +20,7 @@
 
 </div>
 
-> 本文以 `main` 分支当前实现为准，**最近正式版 v2.6.4**（2026-11-20 发布，Windows / Linux / macOS 均由 CI 统一构建）；`main` 上还有一批未发版改动，摘要见[版本与更新](#版本与更新)。
+> 本文以 `main` 分支当前实现为准，**最近正式版 v2.6.5**（2026-12-15 发布，Windows / Linux / macOS 均由 CI 统一构建），摘要见[版本与更新](#版本与更新)。
 
 ## 这是什么
 
@@ -38,17 +38,17 @@
 
 ### 1. 下载安装
 
-产物发布在 [GitHub Releases](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest)，v2.6.4 由 CI 统一构建 Windows / Linux / macOS 安装包：
+产物发布在 [GitHub Releases](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest)，v2.6.5 由 CI 统一构建 Windows / Linux / macOS 安装包：
 
 | 系统 | 文件 | 说明 |
 | --- | --- | --- |
-| 🪟 **Windows 10/11（x64）** | [安装版 BossClaw-2.6.4-x64.exe](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest/download/BossClaw-2.6.4-x64.exe) | 推荐：NSIS 安装包，可自定义目录、创建快捷方式 |
-| 🪟 **Windows 10/11（x64）** | [便携版 BossClaw-2.6.4-portable.exe](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest/download/BossClaw-2.6.4-portable.exe) | 绿色单文件，解压即用 |
-| 🐧 **Linux（x86_64）** | [AppImage（v2.6.4）](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest/download/BossClaw-2.6.4-x86_64.AppImage) | `chmod +x` 后直接运行 |
-| 🐧 **Linux（amd64，deb 系）** | [deb（v2.6.4）](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest/download/BossClaw-2.6.4-amd64.deb) | `sudo dpkg -i`，缺依赖补 `sudo apt -f install` |
-| 🍎 **macOS（Apple Silicon）** | [dmg（arm64，v2.6.4）](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest/download/BossClaw-2.6.4-arm64.dmg) | 未签名：首次打开需右键「打开」，或执行 `xattr -dr com.apple.quarantine` |
-| 🍎 **macOS（Intel）** | [dmg（x64，v2.6.4）](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest/download/BossClaw-2.6.4-x64.dmg) | 未签名：首次打开需右键「打开」，或执行 `xattr -dr com.apple.quarantine` |
-| 🍎 **macOS 源码档案** | [mac.tar.gz（v2.6.4）](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest/download/BossClaw-2.6.4-mac.tar.gz) | 需要自行构建时使用，解压后执行 `./build-mac.sh` |
+| 🪟 **Windows 10/11（x64）** | [安装版 BossClaw-2.6.5-x64.exe](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest/download/BossClaw-2.6.5-x64.exe) | 推荐：NSIS 安装包，可自定义目录、创建快捷方式 |
+| 🪟 **Windows 10/11（x64）** | [便携版 BossClaw-2.6.5-portable.exe](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest/download/BossClaw-2.6.5-portable.exe) | 绿色单文件，解压即用 |
+| 🐧 **Linux（x86_64）** | [AppImage（v2.6.5）](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest/download/BossClaw-2.6.5-x86_64.AppImage) | `chmod +x` 后直接运行 |
+| 🐧 **Linux（amd64，deb 系）** | [deb（v2.6.5）](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest/download/BossClaw-2.6.5-amd64.deb) | `sudo dpkg -i`，缺依赖补 `sudo apt -f install` |
+| 🍎 **macOS（Apple Silicon）** | [dmg（arm64，v2.6.5）](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest/download/BossClaw-2.6.5-arm64.dmg) | 未签名：首次打开需右键「打开」，或执行 `xattr -dr com.apple.quarantine` |
+| 🍎 **macOS（Intel）** | [dmg（x64，v2.6.5）](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest/download/BossClaw-2.6.5-x64.dmg) | 未签名：首次打开需右键「打开」，或执行 `xattr -dr com.apple.quarantine` |
+| 🍎 **macOS 源码档案** | [mac.tar.gz（v2.6.5）](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest/download/BossClaw-2.6.5-mac.tar.gz) | 需要自行构建时使用，解压后执行 `./build-mac.sh` |
 
 > 所有产物均由同一 tag 的 CI 构建：Windows / Linux 直接可用；macOS 提供 arm64 / x64 dmg（未签名、未公证，首次打开需右键「打开」或移除 quarantine 属性），另附源码档案供自行构建。运行要求：Windows 10/11（x64）、主流 x86_64 Linux，或 macOS 10.15+；要 rpm / pacman 等其它格式，向 `build.linux.target` 补目标后重新打包。
 
@@ -117,7 +117,7 @@ AI 生成求职者口吻的个性化招呼语（**≤250 字**），「一键投
 
 用正在投的岗位 JD + 自己的简历练一场会当场被追问的面试。
 
-> **状态**：v2.6.4 安装包**已包含**（Phase 1–4B），但**尚未经过完整测试**，属「可自行试用」，不保证稳定；部分优化与更新代码**暂不开源**，公开仓库与包内实现可能不完全一致。问题请附版本号与出错步骤提 [Issue](https://github.com/YanQuan-dozzy/Boss-Claw/issues)。
+> **状态**：v2.6.5 安装包**已包含**（Phase 1–4B），但**尚未经过完整测试**，属「可自行试用」，不保证稳定；部分优化与更新代码**暂不开源**，公开仓库与包内实现可能不完全一致。问题请附版本号与出错步骤提 [Issue](https://github.com/YanQuan-dozzy/Boss-Claw/issues)。
 
 - **出题与追问**：两段式（通用题 → 按简历与上一轮回答深挖），一题一问、由浅入深；追问由本地规则优先驱动，同题 ≤2 轮，加压 / 迁移只在「压力」难度出现。
 - **评分与报告**：逐题 4+1 维四档评分 + 本地加权总分，给出命中 / 漏答要点与改写建议（结论必须能在原答或简历中找到）；含雷达图、同岗位上一场对比、作答节奏，可导出单场 Markdown 与全量 JSON。
@@ -245,7 +245,7 @@ powershell -ExecutionPolicy Bypass -File .\enable-speech-packs.ps1 -Packs all -S
 
 ```
 Boss-claw/
-├── desktop-app/               当前主应用（Electron + React，v2.6.4）
+├── desktop-app/               当前主应用（Electron + React，v2.6.5）
 │   ├── electron/              主进程 main.cjs + control-bridge.cjs + preload/（app / webview / platform-adapters）
 │   ├── bridge/  camoufox/     OpenClaw Node 桥接后端 · Python 隐身引擎桥（camoufox_server.py + platforms/ 多平台采集层）
 │   ├── skills/  src/          AI 技能库（SKILL.md 内置 9 项）· React 渲染进程（store / components / pages / lib）
@@ -287,19 +287,23 @@ npm run package:mac     # 打包 macOS（dmg + zip，需在 macOS 上执行）
 
 ## 版本与更新
 
-**最近正式版 v2.6.4**（2026-11-20 发布），上一正式版 v2.6.3（2026-11-13）。Windows / Linux / macOS 源码包统一由 CI 构建并随 tag 自动发布，见 [下载安装](#1-下载安装)。
+**最近正式版 v2.6.5**（2026-12-15 发布），上一正式版 v2.6.4（2026-11-20）。Windows / Linux / macOS 源码包统一由 CI 构建并随 tag 自动发布，见 [下载安装](#1-下载安装)。
 
-### `main` 上尚未发版的改动
+### v2.6.5（2026-12-15）
 
-以下改动已在 `main`，但**不在 v2.6.4 安装包里** —— 需要的话请从源码自构建（`npm run dev` / `npm run package`）：
+本版以**工作台检索与批量、投递可解释性、投后闭环**为主：
 
-- **工作台检索与批量**：搜索 / 组合筛选 / 排序、多选批量（确认·忽略·删除·星标）、星标与私人备注。
-- **投递可解释性**：失败诊断摘要、待核实原因三分与人工作业出口、排障包一键导出、队列卡住可「撤回」。
+- **工作台检索与批量**：搜索 / 组合筛选 / 排序，多选批量（确认·忽略·删除·星标），星标与私人备注，长列表窗口化。
+- **投递可解释性**：失败诊断摘要、待核实原因三分与人工作业出口、排障包一键导出、队列卡住可「撤回」、投递通道判据收口（`engineRouting`）。
 - **日常顺手**：通知免打扰时段、删除 8 秒内可撤销、任务列表批量删除、批量沟通入口不再死禁用。
-- **投后闭环**：结果归因（`fitLevel × 平台`）、跟进草稿、Offer 对比、简历体检、故事库、岗位性质过滤、长列表窗口化。
+- **投后闭环**：结果归因（`fitLevel × 平台`）、跟进草稿、Offer 对比、简历体检、故事库、岗位性质过滤。
 - **面试**：三段节奏（开场 / 追问 / 加压 / 收尾）、回复情商自检、长期弱项回流简历中心。
+- **发送与登录**：发送 / 登录链路增加确定性校验；平台登录态透传、隐身登录归因、成功率口径与自启回读四处止血。
 - **安全与稳定性收口**：出站文本闸门、跟聊相关性闸门、BOSS 登录三态与可用性探针、采集结果核验、定时投递守卫、控制桥动作确认与审计。
-- **会话与身份**：BOSS 2026-12 聊天头部改版适配、截断名前缀匹配与 `identityProbe` 诊断、竞争者 PK 平台通知不再被当成 HR 消息、`friendCount` 只认真实消息；城市码数字兼容；重启后「采集中」鬼卡收口；隐身平台状态自愈；Camoufox 永久性失败止损；删除确认统一居中 Modal；网关嵌套 `capabilities` 解析；投递通道判据收口（`engineRouting`）。
+- **会话与身份**：BOSS 2026-12 聊天头部改版适配、截断名前缀匹配与 `identityProbe` 诊断、竞争者 PK 平台通知不再被当成 HR 消息、`friendCount` 只认真实消息；城市码数字兼容；重启后「采集中」鬼卡收口；隐身平台状态自愈；Camoufox 永久性失败止损；删除确认统一居中 Modal；网关嵌套 `capabilities` 解析。
+- **模型管理**：多套模型配置可切换，工作台内一键换模型；输出长度字段名按模型自适应（[#28](https://github.com/YanQuan-dozzy/Boss-Claw/issues/28)）。
+- **匹配与画像**：学历不再硬拦截投递，改为工作台岗位卡学历提醒；机构名里的学历词不再算本人学历，并补全 GoFrame / Elasticsearch 技能识别。
+- **打包**：恢复公开侧打包口径，修复 Linux deb 打包失败。
 
 ### v2.6.4（2026-11-20）
 
