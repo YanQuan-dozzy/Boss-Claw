@@ -251,7 +251,9 @@ npm run package:linux   # AppImage 和 deb
 npm run package:mac     # DMG 和 ZIP，需在 macOS 上运行
 ```
 
-更多细节见[桌面端架构](desktop-app/README.md#公开架构)、[打包配置](desktop-app/package.json)和[跨平台构建流程](.github/workflows/build.yml)。
+向 `main` 或 `master` 推送时，如果只改了文档、README 配图或架构图，GitHub Actions 会跳过打包。代码和文档一起修改时仍会构建。应用会直接读取内置技能的 `SKILL.md`，因此修改技能也会触发构建。
+
+如需单独打包，可在「Actions → Build」中选择「Run workflow」。推送 `v*` 或 `release-*` 标签仍会触发构建和发布。详见[跨平台构建流程](.github/workflows/build.yml)、[打包配置](desktop-app/package.json)和[桌面端架构](desktop-app/README.md#公开架构)。
 
 </details>
 
