@@ -4,6 +4,18 @@ on:
   push:
     branches: [main, master]
     tags: ['v*', 'release-*']
+    # 仅改文档或配图时跳过分支构建。标签发布不受路径过滤影响。
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '!**/*.mdx'
+      - '!docs/**'
+      - '!assets/readme/**'
+      - '!assets/architecture-*.svg'
+      - '!LICENSE'
+      - '!NOTICE'
+      # 应用在运行时读取技能指令，须在排除 Markdown 后重新包含。
+      - 'desktop-app/skills/**/SKILL.md'
   workflow_dispatch:
 
 permissions:
