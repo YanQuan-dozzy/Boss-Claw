@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="title desc">
+  <title id="title">BossClaw · 本地 AI 求职助手</title>
+  <desc id="desc">青绿色的钳爪环抱公文包，周围是简历、沟通和确认图标。</desc>
+  <defs>
+    <linearGradient id="ink" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#081624"/>
+      <stop offset=".6" stop-color="#0a2934"/>
+      <stop offset="1" stop-color="#073e46"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#17d5bd" stop-opacity=".44"/>
+      <stop offset="1" stop-color="#13baac" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mint" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#b0fff0"/>
+      <stop offset="1" stop-color="#2cdec3"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#abfff3" stop-opacity=".72"/>
+      <stop offset=".48" stop-color="#65ecd8" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#56f7df" stop-opacity=".52"/>
+    </linearGradient>
+    <pattern id="dots" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="1.1" fill="#93e4e1" opacity=".16"/>
+    </pattern>
+    <clipPath id="bounds">
+      <rect width="1200" height="300" rx="24"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#bounds)">
+    <rect width="1200" height="300" fill="url(#ink)"/>
+    <ellipse cx="906" cy="181" rx="348" ry="289" fill="url(#halo)"/>
+    <rect width="1200" height="300" fill="url(#dots)"/>
+
+    <g transform="translate(904 150)" fill="none">
+      <g stroke="#62e9d8">
+        <circle r="191" stroke-opacity=".17"/>
+        <circle r="243" stroke-opacity=".12"/>
+        <circle r="309" stroke-opacity=".08"/>
+        <circle r="132" stroke-dasharray="2 8" stroke-opacity=".45"/>
+        <ellipse rx="336" ry="94" transform="rotate(-22)" stroke-opacity=".44"/>
+        <ellipse rx="385" ry="126" transform="rotate(-22)" stroke-opacity=".13"/>
+      </g>
+      <circle r="113" fill="#063139" fill-opacity=".56" stroke="url(#rim)" stroke-width="2"/>
+      <circle r="104" stroke="#aaffea" stroke-opacity=".13"/>
+
+      <!-- The claw and briefcase echo the desktop application icon. -->
+      <g fill="url(#mint)">
+        <path d="M-39-43C-11-78 40-79 72-44C60-47 49-48 37-45L36-38L24-41L23-33L10-35L10-26L-2-28L-3-17L-19-22L-23-13C-31-20-36-31-39-43Z"/>
+        <path d="M-45-37C-42-24-33-12-20-6C-43 7-58 28-61 64C-81 30-72-9-45-37Z"/>
+        <path d="M-44 43L-31 31L-20 28L-11 36L-2 33L6 41L17 37L21 44C34 44 47 41 59 36C35 73-17 79-44 43Z"/>
+      </g>
+      <g stroke="#f1fffd" stroke-width="5" stroke-linejoin="round">
+        <rect x="3" y="-13" width="65" height="42" rx="6"/>
+        <path d="M24-13V-20Q24-24 28-24H43Q47-24 47-20V-13M3 0L30 7M41 7L68 0"/>
+        <rect x="30" y="3" width="11" height="10" rx="2" stroke-width="4"/>
+      </g>
+
+      <g fill="#093842" stroke="url(#rim)" stroke-width="1.5">
+        <rect x="-203" y="-99" width="54" height="54" rx="16"/>
+        <rect x="-260" y="45" width="54" height="54" rx="16"/>
+        <rect x="154" y="35" width="54" height="54" rx="16"/>
+      </g>
+      <g stroke="#91fae7" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M-186-85H-173L-166-78V-59H-186ZM-173-85V-78H-166M-181-72H-171M-181-66H-175"/>
+        <path d="M-246 66Q-246 61-241 61H-225Q-220 61-220 66V76Q-220 81-225 81H-234L-242 86V81Q-246 81-246 76ZM-239 71H-238M-233 71H-232M-227 71H-226"/>
+        <circle cx="181" cy="62" r="13"/>
+        <path d="M175 62L180 67L188 57"/>
+      </g>
+      <g fill="#9cffed">
+        <circle cx="-135" cy="143" r="3.5"/>
+        <circle cx="139" cy="-131" r="4"/>
+        <circle cx="-272" cy="-35" r="3"/>
+        <path d="M117-95Q119-78 136-76Q119-74 117-57Q115-74 98-76Q115-78 117-95Z"/>
+        <path d="M-144 29Q-143 40-132 41Q-143 42-144 53Q-145 42-156 41Q-145 40-144 29Z"/>
+      </g>
+    </g>
+
+    <text x="73" y="163" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="112" font-weight="750" letter-spacing="-5" fill="#f5fffe">Boss<tspan fill="url(#mint)">Claw</tspan></text>
+    <path d="M82 217H124" stroke="#41deca" stroke-width="5" stroke-linecap="round"/>
+    <text x="146" y="228" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="33" font-weight="500" letter-spacing="4" fill="#c5eeeb">本地 AI 求职助手</text>
+  </g>
+</svg>
