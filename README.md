@@ -23,12 +23,45 @@
 
 [v2.6.5 安装包](https://github.com/YanQuan-dozzy/Boss-Claw/releases/tag/v2.6.5) · **[最新版本](https://github.com/YanQuan-dozzy/Boss-Claw/releases/latest)** · [历史版本](https://github.com/YanQuan-dozzy/Boss-Claw/releases)
 
-| 系统 | 选择安装包 |
-| --- | --- |
-| **Windows** · x64 | [安装版](https://github.com/YanQuan-dozzy/Boss-Claw/releases/download/v2.6.5/BossClaw-2.6.5-x64.exe) · [便携版](https://github.com/YanQuan-dozzy/Boss-Claw/releases/download/v2.6.5/BossClaw-2.6.5-portable.exe) |
-| **macOS** · Apple 芯片 | [DMG](https://github.com/YanQuan-dozzy/Boss-Claw/releases/download/v2.6.5/BossClaw-2.6.5-arm64.dmg) · [ZIP](https://github.com/YanQuan-dozzy/Boss-Claw/releases/download/v2.6.5/BossClaw-2.6.5-arm64.zip) |
-| **macOS** · Intel | [DMG](https://github.com/YanQuan-dozzy/Boss-Claw/releases/download/v2.6.5/BossClaw-2.6.5-x64.dmg) · [ZIP](https://github.com/YanQuan-dozzy/Boss-Claw/releases/download/v2.6.5/BossClaw-2.6.5-x64.zip) |
-| **Linux** · x86_64 | [AppImage](https://github.com/YanQuan-dozzy/Boss-Claw/releases/download/v2.6.5/BossClaw-2.6.5-x86_64.AppImage) · [DEB](https://github.com/YanQuan-dozzy/Boss-Claw/releases/download/v2.6.5/BossClaw-2.6.5-amd64.deb) |
+<!-- GitHub 按内容计算表宽。第二列提供首选宽度，第一列占一半，整表随正文收窄。 -->
+<table width="100%">
+  <thead>
+    <tr>
+      <th scope="col" width="50%" align="center">系统与架构</th>
+      <th scope="col" width="1024" align="center">选择安装包</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="center"><strong>Windows</strong> · x64</td>
+      <td align="center">
+        <a href="https://github.com/YanQuan-dozzy/Boss-Claw/releases/download/v2.6.5/BossClaw-2.6.5-x64.exe">安装版</a> ·
+        <a href="https://github.com/YanQuan-dozzy/Boss-Claw/releases/download/v2.6.5/BossClaw-2.6.5-portable.exe">便携版</a>
+      </td>
+    </tr>
+    <tr>
+      <td align="center"><strong>macOS</strong> · Apple 芯片</td>
+      <td align="center">
+        <a href="https://github.com/YanQuan-dozzy/Boss-Claw/releases/download/v2.6.5/BossClaw-2.6.5-arm64.dmg">DMG</a> ·
+        <a href="https://github.com/YanQuan-dozzy/Boss-Claw/releases/download/v2.6.5/BossClaw-2.6.5-arm64.zip">ZIP</a>
+      </td>
+    </tr>
+    <tr>
+      <td align="center"><strong>macOS</strong> · Intel</td>
+      <td align="center">
+        <a href="https://github.com/YanQuan-dozzy/Boss-Claw/releases/download/v2.6.5/BossClaw-2.6.5-x64.dmg">DMG</a> ·
+        <a href="https://github.com/YanQuan-dozzy/Boss-Claw/releases/download/v2.6.5/BossClaw-2.6.5-x64.zip">ZIP</a>
+      </td>
+    </tr>
+    <tr>
+      <td align="center"><strong>Linux</strong> · x86_64</td>
+      <td align="center">
+        <a href="https://github.com/YanQuan-dozzy/Boss-Claw/releases/download/v2.6.5/BossClaw-2.6.5-x86_64.AppImage">AppImage</a> ·
+        <a href="https://github.com/YanQuan-dozzy/Boss-Claw/releases/download/v2.6.5/BossClaw-2.6.5-amd64.deb">DEB</a>
+      </td>
+    </tr>
+  </tbody>
+</table>
 
 <details>
 <summary><strong>安装提示与版本更新</strong></summary>
