@@ -8,7 +8,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Button, Progress, Tag, Typography, Space, message, Divider, Drawer, Spin, Modal, notification } from 'antd';
+import { Button, Progress, Tag, Typography, Space, message, Divider, Drawer, Spin, Modal, notification, Steps } from 'antd';
 import {
   FileTextOutlined,
   AimOutlined,
@@ -67,6 +67,16 @@ const STEPS: HomeStep[] = [
   { key: 'resume', icon: <ProfileOutlined />, label: '生成职业画像', desc: 'AI 生成，可编辑' },
   { key: 'directions', icon: <AimOutlined />, label: '选择投递方向', desc: '勾选并确认' },
   { key: 'workbench', icon: <ThunderboltOutlined />, label: '工作台投递', desc: '浏览器 + 人工确认/全自动' },
+];
+
+/** 「使用前必读」抽屉顶部的静态上手流程引导（Issue #35）：
+ * 不回读首页完成状态，避免重复维护进度判定逻辑；点击任一步关闭抽屉并跳到对应页面。 */
+const DOC_FLOW_STEPS: Array<{ key: string; tab?: SettingsTabKey; title: string; badge?: string; description: string }> = [
+  { key: 'settings', tab: 'llm', title: '配置 AI 模型', badge: '（必做）', description: 'API Key / 模型名' },
+  { key: 'resume', title: '导入简历', description: '解析并核对原文' },
+  { key: 'resume', title: '核对职业画像', description: '删改不准确项' },
+  { key: 'directions', title: '确认投递方向', description: '勾选并点确认' },
+  { key: 'workbench', title: '开始投递', description: '先单条验收再放量' },
 ];
 
 // 「未配置大模型」的顶部一次性通知：固定 key + 只弹一次（与设置页的同类提醒同一套写法：
@@ -650,6 +660,46 @@ export default function Home() {
         onClose={() => setDocOpen(false)}
         styles={{ body: { padding: '16px 24px', overflow: 'auto' } }}
       >
+        <div
+          style={{
+            marginBottom: 16,
+            padding: '12px 14px 10px',
+            borderRadius: 8,
+            border: '1px solid var(--border)',
+            background: 'var(--bg)',
+          }}
+        >
+          <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 10 }}>
+            上手流程（点击任意步骤可直接跳转）
+          </div>
+          <Steps
+            size="small"
+            labelPlacement="vertical"
+            current={-1}
+            onChange={(stepIdx) => {
+              const target = DOC_FLOW_STEPS[stepIdx];
+              if (!target) return;
+              setDocOpen(false);
+              if (target.tab) openSettings(target.tab);
+              else setRoute(target.key as never);
+            }}
+            items={DOC_FLOW_STEPS.map((s) => ({
+              title: (
+                <span style={{ fontSize: 12, lineHeight: '17px', color: 'var(--fg)', fontWeight: 500, whiteSpace: 'nowrap' }}>
+                  {s.title}
+                  {s.badge && (
+                    <>
+                      <br />
+                      <span style={{ fontSize: 11, color: 'var(--brand)', fontWeight: 600 }}>{s.badge}</span>
+                    </>
+                  )}
+                </span>
+              ),
+              description: <span style={{ fontSize: 11, color: 'var(--fg-muted)' }}>{s.description}</span>,
+              status: 'wait' as const,
+            }))}
+          />
+        </div>
         {docLoading ? (
           <div style={{ textAlign: 'center', padding: 48 }}>
             <Spin tip="文档加载中..." />
