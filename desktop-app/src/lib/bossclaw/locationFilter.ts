@@ -105,3 +105,40 @@ export function isLocationExcluded(location: string | undefined | null, config: 
 
   return false;
 }
+
+/**
+ * 判断某岗位 location 是否匹配单个城市/省份规则（供按城市设最低月薪等规则复用）。
+ * 复用上方「归属省段 + 同名防歧义」口径：
+ * - 规则「海南」匹配「海南·海口」，但不匹配「青海·海南州」；
+ * - 规则「杭州」或「杭州市」均匹配「浙江·杭州」和「杭州·余杭区」；
+ * - 规则「浙江」可匹配仅显示城市的「杭州·余杭区」（前提是归属省段非其他省）。
+ */
+export function locationMatchesTarget(location: string | undefined | null, target: string | undefined | null): boolean {
+  const loc = String(location || '').trim();
+  const rawTarget = String(target || '').trim();
+  if (!loc || !rawTarget) return false;
+
+  const normTarget = rawTarget.replace(/(?:市|省)$/u, '');
+  if (!normTarget) return false;
+
+  const parts = loc.split(/[·•/]/).map((s) => s.trim()).filter(Boolean);
+  const segment = (parts[0] || '').replace(/(?:市|省)$/u, '');
+  const isProvince = (name: string) => CHINA_PROVINCES.includes(name);
+  const belongsToOtherProvince = (candidate: string) => isProvince(segment) && segment !== candidate;
+
+  // 若目标是省份名且岗位明确标注属于另一省份 → 严防跨省同名误命中（如「青海·海南州」≠「海南」）
+  if (isProvince(normTarget) && belongsToOtherProvince(normTarget)) return false;
+
+  // 直接段级/子串匹配（若段级本身是其他省，仅允许非省级具体地名在非首段命中，如「海南州」）
+  for (const part of parts) {
+    const normPart = part.replace(/市$/u, '');
+    if (normPart === normTarget) return true;
+  }
+  if (!isProvince(normTarget) && loc.includes(normTarget)) return true;
+  if (isProvince(normTarget) && !belongsToOtherProvince(normTarget)) {
+    if (loc.includes(normTarget)) return true;
+    const mapped = PROVINCE_CITIES[normTarget];
+    if (mapped && mapped.some((c) => c && loc.includes(c))) return true;
+  }
+  return false;
+}

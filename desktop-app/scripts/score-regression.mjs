@@ -98,6 +98,8 @@ const { mod, cleanup } = await loadScoringModule();
 const {
   computeLocalMatch,
   enhancedLocalScore,
+  collectHardBlocks,
+  resolveMinSalaryPerMonth,
   isLocationExcluded,
   fitLevelFromScore,
   normalizeFitLevel,
@@ -480,6 +482,107 @@ try {
   check('404 平台接口不存在 → 平台级', collectFaultScope(404), 'platform');
   check('无码 / 0 → 平台级（不牵连其它平台）', [collectFaultScope(null), collectFaultScope(undefined), collectFaultScope(0)], (v) => v.every((x) => x === 'platform'));
   check('未知码 fail-safe → queue（宁停不错）', collectFaultScope(987654), 'queue');
+
+  // ===== 十三、按城市/投递方向设置最低月薪门槛（Issue #33）=====
+  const ruleSet = [
+    { city: '杭州', monthK: 12 },
+    { city: '杭州', directionId: 'dir_ai', monthK: 16 },
+    { directionId: 'dir_ai', monthK: 14 },
+    { city: '海南', monthK: 18 },
+    { city: '上海', monthK: 0 }, // 显式 0 = 不限（不再叠加全局门槛）
+    { city: '北京', monthK: 8.5 },
+  ];
+  const monthlyCfg = { minSalaryMode: 'month', minSalaryPerMonth: 10, minSalaryRules: ruleSet };
+
+  // 1. 老配置无 minSalaryRules → 行为不变
+  check(
+    '老配置无 minSalaryRules：月薪 8-12K 低于全局 10K → 拦截',
+    collectHardBlocks(baseJob({ location: '成都', salary: '8-12K' }), baseProfile(), { minSalaryMode: 'month', minSalaryPerMonth: 10 }).some((b) => b.includes('10')),
+    true
+  );
+  check(
+    '老配置无 minSalaryRules：月薪 10-15K 等于全局 10K → 放行',
+    collectHardBlocks(baseJob({ location: '成都', salary: '10-15K' }), baseProfile(), { minSalaryMode: 'month', minSalaryPerMonth: 10 }).some((b) => b.includes('月薪')),
+    false
+  );
+
+  // 2. 日薪模式完全忽略 minSalaryRules
+  check(
+    '日薪模式忽略 minSalaryRules：150 元/天不按月薪规则拦截',
+    collectHardBlocks(baseJob({ location: '杭州', directionId: 'dir_ai', salary: '150元/天' }), baseProfile(), {
+      minSalaryMode: 'day',
+      minSalaryPerDay: 100,
+      minSalaryPerMonth: 10,
+      minSalaryRules: ruleSet,
+    }).length,
+    0
+  );
+
+  // 3. 优先级：方向+城市 > 城市 > 方向 > 全局
+  checkNoThrow(
+    '优先级 1：方向+城市（dir_ai + 杭州 → 16K）',
+    () => resolveMinSalaryPerMonth(baseJob({ location: '浙江·杭州', directionId: 'dir_ai' }), monthlyCfg),
+    (r) => r?.threshold === 16 && r?.source === 'direction+city'
+  );
+  checkNoThrow(
+    '优先级 2：城市（无方向 + 杭州 → 12K，历史岗位不命中方向规则）',
+    () => resolveMinSalaryPerMonth(baseJob({ location: '杭州·余杭区' }), monthlyCfg),
+    (r) => r?.threshold === 12 && r?.source === 'city'
+  );
+  checkNoThrow(
+    '优先级 2b：城市后缀兼容（杭州市 命中 杭州 → 12K）',
+    () => resolveMinSalaryPerMonth(baseJob({ location: '杭州市' }), monthlyCfg),
+    (r) => r?.threshold === 12 && r?.source === 'city'
+  );
+  checkNoThrow(
+    '优先级 3：方向（dir_ai + 成都 → 14K）',
+    () => resolveMinSalaryPerMonth(baseJob({ location: '成都', directionId: 'dir_ai' }), monthlyCfg),
+    (r) => r?.threshold === 14 && r?.source === 'direction'
+  );
+  checkNoThrow(
+    '优先级 4：全局兜底（无方向 + 成都 → 10K）',
+    () => resolveMinSalaryPerMonth(baseJob({ location: '成都' }), monthlyCfg),
+    (r) => r?.threshold === 10 && r?.source === 'global'
+  );
+
+  // 4. 命中规则为 0 → 视为不限，不再叠加全局门槛
+  checkNoThrow(
+    '规则 monthK=0 视为不限（上海 6-9K 不回落全局 10K，放行）',
+    () => ({
+      resolved: resolveMinSalaryPerMonth(baseJob({ location: '上海·浦东' }), monthlyCfg),
+      blocks: collectHardBlocks(baseJob({ location: '上海·浦东', salary: '6-9K' }), baseProfile(), monthlyCfg),
+    }),
+    (res) => res.resolved?.threshold === 0 && res.blocks.length === 0
+  );
+
+  // 5. 同名歧义防护：「青海·海南州」/「青海省·海南州」绝不能命中「海南」省规则
+  checkNoThrow(
+    '同名防歧义：青海·海南州 不命中海南规则（回落全局 10K）',
+    () => resolveMinSalaryPerMonth(baseJob({ location: '青海·海南州' }), monthlyCfg),
+    (r) => r?.threshold === 10 && r?.source === 'global'
+  );
+  checkNoThrow(
+    '同名防歧义：青海省·海南州 不命中海南规则（回落全局 10K）',
+    () => resolveMinSalaryPerMonth(baseJob({ location: '青海省·海南州' }), monthlyCfg),
+    (r) => r?.threshold === 10 && r?.source === 'global'
+  );
+  checkNoThrow(
+    '同名防歧义：海南·海口 正确命中海南规则（18K）',
+    () => resolveMinSalaryPerMonth(baseJob({ location: '海南·海口' }), monthlyCfg),
+    (r) => r?.threshold === 18 && r?.source === 'city'
+  );
+
+  // 6. 小数精度：8.5K
+  check(
+    '小数门槛 8.5K：北京 8-12K → 拦截',
+    collectHardBlocks(baseJob({ location: '北京·海淀', salary: '8-12K' }), baseProfile(), monthlyCfg).some((b) => b.includes('8.5')),
+    true
+  );
+  check(
+    '小数门槛 8.5K：北京 8.5-12K → 放行',
+    collectHardBlocks(baseJob({ location: '北京·海淀', salary: '8.5-12K' }), baseProfile(), monthlyCfg).some((b) => b.includes('月薪')),
+    false
+  );
 
   // ===== 汇总 =====
   if (failures.length) {

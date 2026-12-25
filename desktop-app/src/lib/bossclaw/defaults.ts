@@ -81,6 +81,8 @@ export const DEFAULT_CONFIG: AppConfig = {
   minSalaryPerDay: 0,
   // 最低月薪（K元/月，确定性硬约束，支持 1 位小数）：0 = 不限；>0 时岗位折算月薪低于该值即硬性排除（如 8 或 8.5 K元/月）
   minSalaryPerMonth: 0,
+  // 按城市/投递方向细分的最低月薪规则（空数组 = 与旧行为完全一致，全部走全局 minSalaryPerMonth）
+  minSalaryRules: [],
   // 猎头过滤（对齐 AI-BossJob 的 excludeHeadhunters，默认关闭）
   excludeHeadhunters: false,
   // 外包 / 驻场过滤：默认关闭 —— 判定只认「明确证据」，但误伤成本高，交给用户显式开启

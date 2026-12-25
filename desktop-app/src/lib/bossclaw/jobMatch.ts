@@ -12,7 +12,7 @@ import { HARD_BLOCK_SCORE_CAP } from './fitLevel';
 import { keywordHit, extractJdKeywords } from './resumeMatch';
 import { isNonSkillJdToken, equivalentSkillKeys, coveringSkillKeys, skillKeysInText, extractEnglishTokens, zhAliasCoversTerm } from './skillTaxonomy';
 import { isCompanyExcluded } from './companyFilter';
-import { isLocationExcluded } from './locationFilter';
+import { isLocationExcluded, locationMatchesTarget } from './locationFilter';
 import { detectInterviewMode } from './interviewMode';
 import { checkJobExpiry, isExpiryFilterEnabled, PLATFORM_EXPIRY_DEFAULT } from './jobExpiry';
 import { decodeSalaryDigits } from './jobDisplay';
@@ -162,6 +162,56 @@ export function jobDailySalaryFloor(job?: Partial<JobMeta> | null): number | nul
   // 该公式对月/日/时三种口径统一成立（日薪原样返回、时薪按 ×8 还原、月薪按 ÷月工作日 还原）。
   const daily = (range.low * 1000) / schedule.monthlyWorkDays;
   return Number.isFinite(daily) ? Math.round(daily * 10) / 10 : null;
+}
+
+/**
+ * 解析当前岗位在月薪模式下的最低月薪门槛（单位：K元/月；0 = 不限）。
+ * 优先级：方向+城市 > 城市 > 方向（不限城市） > 全局 minSalaryPerMonth。
+ * 命中规则后不再叠加全局值；规则值 0 / 空视为不限。
+ */
+export function resolveMinSalaryPerMonth(
+  job: Partial<JobMeta>,
+  config: Partial<AppConfig> = {}
+): { threshold: number; source: 'direction+city' | 'city' | 'direction' | 'global'; label: string } {
+  const rules = Array.isArray(config.minSalaryRules) ? config.minSalaryRules : [];
+  const jobDir = String(job.directionId || '').trim();
+  const jobLoc = String(job.location || '').trim();
+
+  const normalizeMonthK = (v: unknown): number => {
+    const n = Number(v ?? 0);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.round(n * 10) / 10;
+  };
+
+  let cityOnly: { threshold: number; label: string } | null = null;
+  let dirOnly: { threshold: number; label: string } | null = null;
+
+  for (const r of rules) {
+    if (!r || typeof r !== 'object') continue;
+    const rCity = String(r.city || '').trim();
+    const rDir = String(r.directionId || '').trim();
+    if (!rCity && !rDir) continue;
+    const cityOk = rCity ? locationMatchesTarget(jobLoc, rCity) : false;
+    const dirOk = rDir ? Boolean(jobDir && jobDir === rDir) : false;
+
+    if (rCity && rDir) {
+      if (cityOk && dirOk) {
+        return { threshold: normalizeMonthK(r.monthK), source: 'direction+city', label: `${rCity}·${rDir}` };
+      }
+    } else if (rCity && cityOk && cityOnly === null) {
+      cityOnly = { threshold: normalizeMonthK(r.monthK), label: rCity };
+    } else if (rDir && dirOk && dirOnly === null) {
+      dirOnly = { threshold: normalizeMonthK(r.monthK), label: rDir };
+    }
+  }
+
+  if (cityOnly !== null) {
+    return { threshold: cityOnly.threshold, source: 'city', label: cityOnly.label };
+  }
+  if (dirOnly !== null) {
+    return { threshold: dirOnly.threshold, source: 'direction', label: dirOnly.label };
+  }
+  return { threshold: normalizeMonthK(config.minSalaryPerMonth), source: 'global', label: '全局' };
 }
 
 /**
@@ -630,11 +680,12 @@ function collectHardBlocksFromCtx(ctx: LocalMatchContext): string[] {
     //    面议 / 无薪资岗位无法折算，按「无薪资信号」处理、不拦截（与 salaryPriority 口径一致）。
     () => {
       if (config?.minSalaryMode === 'month') {
-        const minSalaryPerMonth = Number(config?.minSalaryPerMonth ?? 0);
-        if (minSalaryPerMonth > 0) {
+        const resolved = resolveMinSalaryPerMonth(job, config);
+        if (resolved.threshold > 0) {
           const monthlyFloor = jobMonthlySalaryFloor(job);
-          if (monthlyFloor != null && monthlyFloor < minSalaryPerMonth) {
-            return `岗位月薪约 ${monthlyFloor} K元/月，低于设定的最低月薪 ${minSalaryPerMonth} K元/月`;
+          if (monthlyFloor != null && monthlyFloor < resolved.threshold) {
+            const scope = resolved.source === 'global' ? '设定的最低月薪' : `「${resolved.label}」最低月薪`;
+            return `岗位月薪约 ${monthlyFloor} K元/月，低于${scope} ${resolved.threshold} K元/月`;
           }
         }
       } else {

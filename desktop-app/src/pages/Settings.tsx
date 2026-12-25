@@ -202,6 +202,29 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
   const settingsTab = useAppStore((s) => s.settingsTab);
   const setSettingsTab = useAppStore((s) => s.setSettingsTab);
   const requestBrowserLogin = useAppStore((s) => s.requestBrowserLogin);
+  const directionItems = useDataStore((s) => s.directionPlan?.items || []);
+  // 本地行键映射：避免用下标作 key（删行/重排时不串位，且不往持久化配置里写入多余字段）
+  const ruleKeyMapRef = useRef(new WeakMap<object, number>());
+  const ruleNextKeyRef = useRef(1);
+  const getRuleRowKey = (rule: object): number => {
+    let id = ruleKeyMapRef.current.get(rule);
+    if (id === undefined) {
+      id = ruleNextKeyRef.current++;
+      ruleKeyMapRef.current.set(rule, id);
+    }
+    return id;
+  };
+  const updateSalaryRule = (
+    idx: number,
+    patch: Partial<NonNullable<typeof config.minSalaryRules>[number]>
+  ) => {
+    const next = [...(config.minSalaryRules || [])];
+    const prev = next[idx];
+    const updated = { ...prev, ...patch };
+    ruleKeyMapRef.current.set(updated, getRuleRowKey(prev));
+    next[idx] = updated;
+    setConfig({ minSalaryRules: next });
+  };
 
   const [aiCacheStats, setAiCacheStats] = useState<ReturnType<typeof getAICacheStats> | null>(null);
   const [llmUsage, setLlmUsage] = useState<ReturnType<typeof getLLMUsageStats> | null>(null);
@@ -1723,6 +1746,75 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                   placeholder={isMonthlySalary ? '如 3 或 8.5' : '如 100'}
                 />
               </div>
+              {isMonthlySalary && (
+                <div className="sg-item" style={{ gridColumn: '1 / -1' }}>
+                  <span className="field-label">
+                    按城市 / 投递方向细分最低月薪（可选，K元/月）
+                    <Tooltip title="优先级：方向+城市 > 城市 > 方向 > 全局最低月薪。命中规则后不再叠加全局值；规则值填 0 表示该范围不限。支持同名防歧义（如「青海·海南州」不会命中「海南」）。">
+                      <InfoCircleOutlined className="field-label__hint" />
+                    </Tooltip>
+                  </span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+                    {(config.minSalaryRules || []).map((rule, idx) => (
+                      <Space key={getRuleRowKey(rule)} size={8} style={{ width: '100%' }} align="center">
+                        <Input
+                          style={{ width: 185 }}
+                          placeholder="城市/省份（留空=不限）"
+                          value={rule.city || ''}
+                          onChange={(e) => {
+                            updateSalaryRule(idx, { city: e.target.value || undefined });
+                          }}
+                        />
+                        <Select
+                          allowClear
+                          style={{ width: 200 }}
+                          placeholder="投递方向（留空=不限）"
+                          value={rule.directionId || undefined}
+                          onChange={(v) => {
+                            updateSalaryRule(idx, { directionId: v || undefined });
+                          }}
+                          options={directionItems.map((d) => ({ label: d.name, value: d.id }))}
+                        />
+                        <InputNumber
+                          min={0}
+                          max={300}
+                          step={0.1}
+                          precision={1}
+                          style={{ width: 140 }}
+                          addonAfter="K/月"
+                          value={rule.monthK ?? 0}
+                          onChange={(v) => {
+                            updateSalaryRule(idx, { monthK: v ?? 0 });
+                          }}
+                        />
+                        <Button
+                          type="text"
+                          danger
+                          aria-label="删除月薪规则"
+                          icon={<DeleteOutlined />}
+                          onClick={() => {
+                            const next = (config.minSalaryRules || []).filter((_, i) => i !== idx);
+                            setConfig({ minSalaryRules: next });
+                          }}
+                        />
+                      </Space>
+                    ))}
+                    <div>
+                      <Button
+                        size="small"
+                        icon={<PlusOutlined />}
+                        onClick={() =>
+                          setConfig({
+                            minSalaryRules: [...(config.minSalaryRules || []), { city: '', monthK: 0 }],
+                          })
+                        }
+                      >
+                        添加城市/方向月薪规则
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
               <div className="sg-item">
                 <span className="field-label">
                   排除已过截止日期岗位
