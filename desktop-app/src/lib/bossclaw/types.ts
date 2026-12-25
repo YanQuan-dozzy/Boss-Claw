@@ -177,6 +177,12 @@ export interface AppConfig {
    * 0（默认）= 不限，任何月薪都放行；如设为 8 或 8.5 即「月薪 < 8 或 8.5 K元/月」的岗位被排除。
    */
   minSalaryPerMonth: number;
+  /**
+   * 按城市 / 投递方向细分的最低月薪规则（Issue #33，仅在 minSalaryMode === 'month' 时生效）。
+   * 优先级：方向+城市 > 城市 > 方向 > 全局 minSalaryPerMonth；
+   * 命中规则后不再叠加全局值，monthK 为 0 / 空视为不限。
+   */
+  minSalaryRules?: MinSalaryRule[];
   /** 是否排除猎头岗位（对齐 AI-BossJob 的 excludeHeadhunters） */
   excludeHeadhunters: boolean;
   /**
@@ -499,9 +505,20 @@ export interface JobAnalysis {
   aiNote?: string;
 }
 
+export interface MinSalaryRule {
+  /** 目标城市或省份简名（留空表示不限城市，仅按方向生效） */
+  city?: string;
+  /** 可选绑定的投递方向 ID（留空表示不限方向，仅按城市生效） */
+  directionId?: string;
+  /** 最低月薪（K元/月，支持 1 位小数）；0 / 空表示该范围不限 */
+  monthK: number;
+}
+
 export interface JobMeta {
   /** 来源招聘平台（多平台适配）：默认 'boss'，存量数据视为 boss */
   platform?: JobPlatform;
+  /** 采集来源的投递方向 ID（Issue #33：供按方向配置最低月薪规则；历史数据可能为空） */
+  directionId?: string;
   title?: string;
   company?: string;
   salary?: string;

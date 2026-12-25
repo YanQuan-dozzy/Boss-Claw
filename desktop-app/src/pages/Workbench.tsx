@@ -365,6 +365,7 @@ export default function Workbench() {
   });
   const visualActiveRef = useRef(false);
   const visualTabRef = useRef('');
+  const visualDirectionIdRef = useRef('');
   const collectDoneResolve = useRef<(() => void) | null>(null);
   // collect-progress 高频回传 → rAF 节流 setVisualItem，避免逐条进度整页重渲染
   const visualItemBufRef = useRef<{ index: number; total: number; title: string; company: string; status: string; phase: string }>({ index: 0, total: 0, title: '', company: '', status: '', phase: '' });
@@ -1494,9 +1495,12 @@ export default function Workbench() {
     if (data?.phase === 'done' && data?.job) {
       // 采集逐卡产出不等分析：投进有界并发队列，杜绝无界并发 LLM 调用。
       // ingestJob 内部已 try/catch 兜底不会 reject，此处 catch 仅防队列自身异常产生 unhandledrejection。
+      const jobWithDir = visualDirectionIdRef.current && !data.job.directionId
+        ? { ...data.job, directionId: visualDirectionIdRef.current }
+        : data.job;
       const q = analysisQueueRef.current;
-      if (q) void q.enqueue(() => ingestJob(data.job)).catch(() => {});
-      else void ingestJob(data.job);
+      if (q) void q.enqueue(() => ingestJob(jobWithDir)).catch(() => {});
+      else void ingestJob(jobWithDir);
     }
     // 关键诊断落日志（低频，不刷屏）：列表就绪 / 页面已加载完但选择器没命中 / 全选择器 0 命中
     if (data?.phase === 'list-ready') {
@@ -1852,6 +1856,7 @@ export default function Workbench() {
         location: item.location,
         employmentType: item.employmentType,
       };
+      visualDirectionIdRef.current = item.directionId || '';
       const comboProgress = Math.round((qi / queue.length) * 100);
       markCollectRun(runId, baseRun, {
         status: 'running',
@@ -1948,6 +1953,7 @@ export default function Workbench() {
     const loginBlocked = visualLoginBlockedRef.current;
     visualActiveRef.current = false;
     visualTabRef.current = '';
+    visualDirectionIdRef.current = '';
     setVisualCollecting(false);
     setVisualPaused(false);
     setVisualItem((v) => ({ ...v, status: '', phase: '' }));
@@ -2089,7 +2095,7 @@ export default function Workbench() {
           let added = 0;
           for (const j of result.jobs) {
             if (!cfxActiveRef.current) break;
-            const ingested = await ingestJob(camoufoxJobToMeta(j, platform));
+            const ingested = await ingestJob(camoufoxJobToMeta(j, platform, item.directionId));
             if (ingested) added += 1;
             await sleep(600 + Math.random() * 900);
           }
@@ -2153,8 +2159,9 @@ export default function Workbench() {
     return queueAborted ? 'abort' : 'done';
   };
 
-  const camoufoxJobToMeta = (j: CamoufoxJob, platform: JobPlatform = 'boss'): JobMeta => ({
+  const camoufoxJobToMeta = (j: CamoufoxJob, platform: JobPlatform = 'boss', directionId?: string): JobMeta => ({
     platform,
+    ...(directionId ? { directionId } : {}),
     title: j.title,
     company: j.company,
     salary: decodeSalaryDigits(j.salary),
