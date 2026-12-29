@@ -67,7 +67,36 @@ function parseRiskReason(reason) {
   return { code: Number.isFinite(code) ? code : null, message: i >= 0 ? rest.slice(i + 1) : rest };
 }
 
+// ===== 失效标记的会话归属（issue #37）=====
+// login-stale.json 记的是「某一次登录态失效/风控」的结论，它只对**写下结论时的那份会话**有效。
+// 旧实现只存 { at, reason }，是全局单例：换号 / 重新登录（wt2 已换新值）后旧标记仍在，
+// 于是刚登录的新账号永远被判 login_expired，按提示重登也恢复不了。
+// 现在给标记绑定「会话指纹」（当前 wt2 的哈希，不落明文），读取时指纹对不上就作废。
+const crypto = require('node:crypto');
+
+/** 会话指纹：wt2 的 sha256 前 16 位；无 wt2 返回 '' */
+function sessionKey(wt2Value) {
+  const v = String(wt2Value || '');
+  if (!v) return '';
+  return crypto.createHash('sha256').update(v).digest('hex').slice(0, 16);
+}
+
+/**
+ * 标记是否仍适用于当前会话：
+ *   - 有指纹且与当前一致 → 适用（同一账号同一会话）；
+ *   - 指纹不一致 → 不适用（已换号 / 已重新登录）；
+ *   - 缺指纹（旧版落盘的标记）或当前无会话 → 不适用（无法归属，一律不认）。
+ */
+function staleApplies(stale, key) {
+  if (!stale) return false;
+  const recorded = String(stale.key || '');
+  const current = String(key || '');
+  if (!recorded || !current) return false;
+  return recorded === current;
+}
+
 module.exports = {
   BOSS_PROBE_URL, PROBE_FLOOR_MS, RISK_PROBE_FLOOR_MS,
   classifyProbe, shouldProbe, riskStaleReason, parseRiskReason,
+  sessionKey, staleApplies,
 };

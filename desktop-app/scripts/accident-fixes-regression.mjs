@@ -61,6 +61,18 @@ ok('A4 风控原因串可往返（risk_control:37:环境异常）',
   (() => { const r = probe.parseRiskReason(probe.riskStaleReason({ code: 37, message: '环境异常' })); return r && r.code === 37 && r.message === '环境异常'; })());
 ok('A4 非风控原因不误判成风控', probe.parseRiskReason('登录 cookie 已过期') === null);
 
+// ===== issue #37：失效标记必须归属到写下它时的那份会话（wt2 指纹）=====
+ok('A3 会话指纹：同一 wt2 → 相同且为 16 位', probe.sessionKey('abc') === probe.sessionKey('abc') && probe.sessionKey('abc').length === 16);
+ok('A3 会话指纹：换号 / 重登（wt2 变）→ 不同', probe.sessionKey('account-A') !== probe.sessionKey('account-B'));
+ok('A3 会话指纹不落明文（不含原 cookie 值）', !probe.sessionKey('wt2-secret-value').includes('wt2-secret-value'));
+ok('A3 会话指纹：无 wt2 → 空串', probe.sessionKey('') === '' && probe.sessionKey(null) === '' && probe.sessionKey(undefined) === '');
+const sKeyA = probe.sessionKey('account-A-wt2');
+const sKeyB = probe.sessionKey('account-B-wt2');
+ok('A3 同会话的标记仍然生效', probe.staleApplies({ at: 1, reason: '探针判定登录失效', key: sKeyA }, sKeyA) === true);
+ok('A3 换号 / 重登后旧标记不适用（issue #37 根因）', probe.staleApplies({ at: 1, reason: '扫码登录超时，请重试', key: sKeyA }, sKeyB) === false);
+ok('A3 旧版无指纹标记不适用（升级后自动作废）', probe.staleApplies({ at: 1, reason: '扫码登录超时，请重试' }, sKeyA) === false);
+ok('A3 无当前会话 / 无标记时一律不认', probe.staleApplies({ at: 1, reason: 'x', key: sKeyA }, '') === false && probe.staleApplies(null, sKeyA) === false);
+
 // ===== 纯 TS 逻辑（esbuild 打包后 require）=====
 const dir = mkdtempSync(join(tmpdir(), 'bossclaw-accident-'));
 const outfile = join(dir, 'bundle.cjs');
@@ -131,7 +143,24 @@ ok('A1 不会把所有招呼语误判成 NOT_TEXT（字段映射存在即证明�
   !/validateOutboundText\(payload && payload\.text\)/.test(mainSrc));
 ok('A3 主进程接入三态与探针', /probeBossAvailability\(/.test(mainSrc) && /state === 'risk_control'/.test(mainSrc));
 ok('A3 风控态重探按 6 小时节流', /RISK_PROBE_FLOOR_MS/.test(mainSrc));
-ok('A3 code 31 会写 login-stale 标记', /data\.code === 31/.test(mainSrc) && /writeLoginStale\(/.test(mainSrc));
+// issue #37：标记按会话指纹归属；写入必须带指纹，读取必须校验，不符即清；探针缓存同样绑定会话
+ok('A3 失效标记读取时校验会话指纹（不符即清）', /staleApplies\(stale, sessKey\)/.test(mainSrc) && /clearLoginStale\(\);/.test(mainSrc));
+ok('A3 失效标记写入全部带会话指纹', (mainSrc.match(/writeLoginStale\([^\n]*sessKey\)/g) || []).length === 3);
+ok('A3 探针缓存绑定会话（换号后旧风控节流不沿用）',
+  /lastBossProbe && lastBossProbe\.key !== sessKey/.test(mainSrc) && /lastBossProbe = \{ at: Date\.now\(\), result: probe, key: sessKey \}/.test(mainSrc));
+const bridgeSecSrc = (() => {
+  const a = mainSrc.indexOf("safeHandle('jc:camoufox-call'");
+  const b = mainSrc.indexOf('// ===== 托盘常驻', a);
+  return a >= 0 && b > a ? mainSrc.slice(a, b) : '';
+})();
+ok('A3 隐身桥（Camoufox）不再写 / 清内置浏览器的失效标记（issue #37）',
+  bridgeSecSrc.length > 0 && !/writeLoginStale\(/.test(bridgeSecSrc) && !/clearLoginStale\(/.test(bridgeSecSrc));
+const logoutSecSrc = (() => {
+  const a = mainSrc.indexOf("safeHandle('jc:boss-logout'");
+  const b = mainSrc.indexOf('// ===== 可信输入通道', a);
+  return a >= 0 && b > a ? mainSrc.slice(a, b) : '';
+})();
+ok('A3 退出 BOSS 登录同时清掉失效标记与探针缓存', logoutSecSrc.length > 0 && /clearLoginStale\(\)/.test(logoutSecSrc) && /lastBossProbe = null/.test(logoutSecSrc));
 
 const storeSrc = read('src/store/useAutoChatStore.ts');
 ok('A1 跟聊发送前取真实文本（不再直接透传对象）', /text: watchReplyText/.test(storeSrc) && /asText\(/.test(storeSrc));

@@ -33,6 +33,7 @@ const { validateOutboundText } = require('./lib/outbound-text.cjs');
 // 登录「可用性」探针（缺陷 D3）：cookie 在 ≠ 服务端还认这个会话，纯判定在 lib 里，这里只负责联网与落盘。
 const {
   BOSS_PROBE_URL, classifyProbe, shouldProbe, riskStaleReason, parseRiskReason, RISK_PROBE_FLOOR_MS,
+  sessionKey, staleApplies,
 } = require('./lib/login-probe.cjs');
 
 // ===== 轻量日志：仅在 BOSSCLAW_DEBUG=1 或开发模式写文件；正常情况只走 console =====
@@ -1018,13 +1019,12 @@ safeHandle('jc:camoufox-call', async (_event, action, payload) => {
       signal: AbortSignal.timeout((action === 'login' ? 360 : 240) * 1000),
     });
     const data = await res.json();
-    // 登录态真实性（问题 A3）：桥侧 code=31 明确表示「未登录 / 登录已失效」。
-    // cookie 存在 ≠ 登录有效 —— wt2 可能是服务端已作废的残留。把「最近一次操作被判定未登录」
-    // 记到 userData，供 jc:boss-login 做三态判定，避免 UI 长期显示「已登录」而投递静默失败。
-    try {
-      if (data && data.code === 31) writeLoginStale(data.message || '操作被判定为未登录');
-      else if (data && data.ok) clearLoginStale();
-    } catch (e) { dlog('warn', 'login-stale marker failed', { message: e?.message }); }
+    // 注意（issue #37）：这里**不能**把桥侧的 code=31 写进 login-stale.json。
+    // login-stale 只服务于 jc:boss-login 对内嵌浏览器会话（persist:bossclaw）的三态判定，
+    // 而隐身引擎（Camoufox）用的是自己的 profile / 另一份 cookie，两边账号与登录态都不共享；
+    // 更何况 code=31 也包含 /login 的「扫码登录超时」——那只是这次扫码尝试没完成，
+    // 不是任何已有会话的失效结论。旧实现一次扫码超时就写标记，换号后在右侧浏览器重新登录
+    // 也永远被判 login_expired（提示「cookie 在但服务端已不认」）。
     return data;
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
@@ -3023,15 +3023,20 @@ function cookieUrl(c) {
   const d = String(c.domain || '').replace(/^\.+/, '');
   return `https://${d || 'localhost'}`;
 }
-// ===== 登录态失效标记（问题 A3）=====
-// 文件：<userData>/login-stale.json { at, reason }。只在 code=31（未登录 / 登录失效）时写，
-// 桥侧调用成功时清。原因串对风控单独前缀（risk_control:37:…），避免把「被风控」误报成「该重扫码」。
+// ===== 登录态失效标记（问题 A3 / issue #37）=====
+// 文件：<userData>/login-stale.json { at, reason, key }。只记录**内嵌浏览器会话（wt2）**的失效结论：
+// 由 jc:boss-login 的 cookie 过期 / 探针失效 / 风控探针写入，key 为写入时 wt2 的会话指纹。
+// 读取时指纹必须与当前 wt2 一致，否则视为上一个账号/上一次登录的残留并清除（见 jc:boss-login）。
+// 原因串对风控单独前缀（risk_control:37:…），避免把「被风控」误报成「该重扫码」。
 function loginStalePath() {
   return path.join(app.getPath('userData'), 'login-stale.json');
 }
-function writeLoginStale(reason) {
-  try { fs.writeFileSync(loginStalePath(), JSON.stringify({ at: Date.now(), reason: String(reason || '') })); }
-  catch (e) { dlog('warn', 'write login-stale failed', { message: e?.message }); }
+function writeLoginStale(reason, key) {
+  const k = String(key || '');
+  if (!k) return; // 没有会话指纹就不写：无法归属到任何一份 wt2，只会变成全局毒标记
+  try {
+    fs.writeFileSync(loginStalePath(), JSON.stringify({ at: Date.now(), reason: String(reason || ''), key: k }));
+  } catch (e) { dlog('warn', 'write login-stale failed', { message: e?.message }); }
 }
 function clearLoginStale() {
   try { if (fs.existsSync(loginStalePath())) fs.unlinkSync(loginStalePath()); }
@@ -3041,7 +3046,7 @@ function readLoginStale() {
   try {
     if (!fs.existsSync(loginStalePath())) return null;
     const raw = JSON.parse(fs.readFileSync(loginStalePath(), 'utf8'));
-    return { at: Number(raw?.at || 0), reason: String(raw?.reason || '') };
+    return { at: Number(raw?.at || 0), reason: String(raw?.reason || ''), key: String(raw?.key || '') };
   } catch { return null; }
 }
 // 最近一次可用性探针结果（进程内缓存；节流见 lib/login-probe.shouldProbe）
@@ -3103,28 +3108,40 @@ safeHandle('jc:boss-login', async () => {
     // ── 三态判定（问题 A3：wt2 假阳性）──────────────────────────────────────
     // 旧实现只看「wt2 cookie 在不在」，两个反例让它必然说谎：
     //   ① 服务端已作废的 wt2 仍是本地有效 cookie（未到 expirationDate）→ 显示已登录、投递全失败；
-    //   ② 桥侧操作已明确回过 code=31（未登录）→ cookie 还在，却继续显示已登录，用户以为不用重扫。
+    //   ② 上一次操作被明确判成未登录（code=31）→ cookie 还在，却继续显示已登录，用户以为不用重扫。
     // 现在按证据强度分级：
-    //   logged_in        仅当「cookie 存在 + 未过期 + 最近没有 code=31 记录」
-    //   login_expired    cookie 存在但已过期 / 最近一次操作被判未登录（需重新扫码）
+    //   logged_in        仅当「cookie 存在 + 未过期 + 当前会话没有失效标记」
+    //   login_expired    cookie 存在但已过期 / 当前会话最近被判未登录（需重新扫码）
     //   risk_control     服务端明确回风控码（37/38）—— 重扫码解决不了，别误导用户
     //   logged_out       没有 wt2
     const nowSec = Date.now() / 1000;
     const cookieExpired = Boolean(wt2 && wt2.expirationDate && wt2.expirationDate > 0 && wt2.expirationDate < nowSec);
-    const stale = readLoginStale();
+    // ── 失效标记必须归属到当前会话（issue #37）────────────────────────────────
+    // 旧实现把 login-stale.json 当全局单例：上一个账号 / 上一次扫码超时留下的记录，
+    // 会让新账号（wt2 已换）永远停在 login_expired，按提示重新登录也不恢复。
+    // 现在用当前 wt2 的会话指纹校验：指纹不一致（换号 / 重新登录）或旧版无指纹的标记一律清掉。
+    const sessKey = sessionKey(wt2 && wt2.value);
+    let stale = readLoginStale();
+    if (stale && !staleApplies(stale, sessKey)) {
+      dlog('info', 'login-stale 不属于当前会话，作废', { staleAt: stale.at, staleReason: stale.reason });
+      clearLoginStale();
+      stale = null;
+    }
     const riskStale = parseRiskReason(stale && stale.reason);
     const loginStale = Boolean(stale) && !riskStale;
     let state = 'logged_out';
     if (wt2 && wt2.value) {
       if (cookieExpired || loginStale) {
         state = 'login_expired';
-        if (!stale) writeLoginStale('登录 cookie 已过期');
+        if (!stale) writeLoginStale('登录 cookie 已过期', sessKey);
       } else if (riskStale) {
         state = 'risk_control';
       } else {
         state = 'logged_in';
       }
     }
+    // 探针缓存同属会话：换了 wt2 之后旧探针结果（尤其是风控态的 6 小时长节流）不能沿用到新账号。
+    if (lastBossProbe && lastBossProbe.key !== sessKey) lastBossProbe = null;
     // ── 可用性探针（缺陷 D3）：logged_in 只代表「本地有凭证」，真正确认「还能用」要打一次只读接口。
     // 探针按 floor 节流；风控态把重探间隔拉到 6 小时（被警告后还每 10 分钟打接口，会把
     // 「环境异常」继续推向「账户异常行为」），解封后能自动恢复成 logged_in。
@@ -3134,13 +3151,13 @@ safeHandle('jc:boss-login', async () => {
       : undefined;
     if ((state === 'logged_in' || state === 'risk_control') && shouldProbe(lastBossProbe, probeFloor)) {
       probe = await probeBossAvailability(all);
-      lastBossProbe = { at: Date.now(), result: probe };
+      lastBossProbe = { at: Date.now(), result: probe, key: sessKey };
       if (probe.state === 'risk_control') {
-        writeLoginStale(riskStaleReason(probe));
+        writeLoginStale(riskStaleReason(probe), sessKey);
         state = 'risk_control';
         dlog('warn', 'boss login risk control', { code: probe.code, message: probe.message });
       } else if (probe.state === 'login_expired') {
-        writeLoginStale(`探针判定登录失效：${probe.message || ''}`);
+        writeLoginStale(`探针判定登录失效：${probe.message || ''}`, sessKey);
         state = 'login_expired';
       } else if (probe.state === 'ok' && (riskStale || state === 'risk_control')) {
         clearLoginStale();
@@ -3203,6 +3220,12 @@ safeHandle('jc:boss-logout', async (_event, platform) => {
           removed += 1;
         } catch {}
       }
+    }
+    // 退出 BOSS 登录后，附着在旧会话上的失效标记与探针缓存一并作废：
+    // 否则下一次登录若恰好复用旧 wt2，会被旧标记直接判成 login_expired（issue #37 同类问题）。
+    if (target === 'boss') {
+      clearLoginStale();
+      lastBossProbe = null;
     }
     dlog('info', 'boss-logout', { platform: target, removed });
     return { ok: true, removed };
