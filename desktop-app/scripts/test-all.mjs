@@ -30,6 +30,23 @@ const SUITES = [
   'hygiene-fixes-regression.mjs',
   // 工作台搜索 / 组合筛选 / 排序 —— 出错的表现是「岗位静默消失」，只能靠断言守
   'workbench-filter-regression.mjs',
+  // 浏览器扩展本地桥（A1 只读采集）：配对 / 采集 / 去重 / 持久化 + 扩展源码权限与只读红线
+  'extension-bridge-regression.mjs',
+  // 外部采集岗位入库/判重 + 投递护栏（确认/批量/引擎/自动沟通/统计全部跳过 source='extension'）
+  'extension-capture-regression.mjs',
+  'extension-sync-regression.mjs',
+  // 扩展侧栏「匹配参考」纯函数 + 职级定位 + /match 只读往返
+  'extension-match-regression.mjs',
+  // 扩展独立模式：本机采集库 / 关键词匹配 / 被动已投标记
+  'extension-standalone-regression.mjs',
+  // A2 网申辅助填写：问答库 / 字段映射 / 安全默认 / 审阅后填
+  'extension-autofill-regression.mjs',
+  // AI 分析（OpenAI 兼容 API + 内置 skill）纯函数与静态口径
+  'extension-ai-regression.mjs',
+  // 列表页批量采集 / 去重补全 / 备份导入 / 一键清除
+  'extension-list-regression.mjs',
+  // 扩展独立设置：偏好评估 / 薪资解析 / 匹配阈值与记录上限生效 / 设置备份 / 简历解析
+  'extension-settings-regression.mjs',
   // 待核实原因归类 + 投递失败诊断摘要（用户报障时能说清「卡在哪一步」）
   'diagnostics-regression.mjs',
   // 排障包：白名单 + 脱敏 —— 关键断言是「Key / Base URL / 简历正文不进包」
@@ -108,6 +125,8 @@ const SUITES = [
   'mock-interview-delivery-regression.mjs',
   'bank-recall-regression.mjs',
   'bank-repo-smoke.mjs',
+  // 本地向量层：WordPiece 分词 / 索引增量与失效 / 交集检索 / 安装校验 / 降级 / RRF 纯函数（stub embedder）
+  'vector-index-regression.mjs',
   'llm-json-regression.mjs',
   // issue #28：输出长度字段名（max_tokens / max_completion_tokens）与 temperature 的模型口径 ——
   // gpt-5.x 起只认新字段，写死旧字段会让「测试连接」直接 400
@@ -142,6 +161,7 @@ const SUITES = [
 
 /** 需外部运行时的用例：file → 原因（改这里之前先确认环境真的具备） */
 const SKIP = new Map([
+  ['extension-panel-smoke.mjs', '需 Playwright Chromium 或设置 BOSSCLAW_TEST_BROWSER 指向本机浏览器'],
   ['tailor-iteration-regression.mjs', '需真实 Electron 窗口 + offscreen 截图（无显示环境会「等待超时」）'],
   ['webview-send-regression.mjs', '需 Playwright Chromium 二进制（npx playwright install chromium）'],
   ['webview-native-send-regression.mjs', '需真实 Electron <webview> 运行时（node node_modules/electron/install.js）'],
@@ -152,6 +172,7 @@ const SKIP = new Map([
   ['mock-interview-voice-melo-smoke.mjs', '需 MeloTTS 音色模型'],
   ['mock-interview-clone-smoke.mjs', '需 ZipVoice 克隆模型'],
   ['mock-interview-asr-smoke.mjs', '需 ASR 模型（model.int8.onnx）'],
+  ['vector-pack-smoke.mjs', '需本地向量模型包（bge-small-zh-v1.5 量化，设置 → 本地能力 下载，或设 BOSCLAW_VECTOR_SMOKE_DIR）'],
 ]);
 
 const argv = process.argv.slice(2);

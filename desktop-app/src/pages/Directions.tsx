@@ -5,6 +5,7 @@
  * - 方向卡片网格（directions-grid：方向开关/名称/来源(画像|自定义)/优先级，编辑、删除、按需补充建议）
  * - 空态引导（无画像或无方向时的 Empty 提示）
  */
+import PageHeader from '@/components/PageHeader';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
@@ -29,6 +30,7 @@ import {
   ArrowDownOutlined,
   DeleteOutlined,
 } from '@ant-design/icons';
+import { useAppStore } from '@/store/useAppStore';
 import { useDataStore } from '@/store/useDataStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import {
@@ -43,7 +45,7 @@ import { refineDirectionCapabilities, applyDirectionDetails } from '@/lib/bosscl
 import { normalizeStringList } from '@/lib/bossclaw/helpers';
 import type { DirectionItem } from '@/lib/bossclaw/types';
 
-const { Paragraph, Text } = Typography;
+const { Paragraph } = Typography;
 
 /** 第一行关键词折叠时默认显示的数量；因为该行恒定单行不换行，这里取小值保证不挤 */
 const KEYWORD_COLLAPSE_COUNT = 2;
@@ -51,6 +53,7 @@ const KEYWORD_COLLAPSE_COUNT = 2;
 const KEYWORD_LIMIT = 12;
 
 export default function Directions() {
+  const setRoute = useAppStore((s) => s.setRoute);
   const profile = useDataStore((s) => s.profile);
   const resumeText = useDataStore((s) => s.resumeText);
   const directionPlan = useDataStore((s) => s.directionPlan);
@@ -398,16 +401,11 @@ export default function Directions() {
   if (!profile) {
     return (
       <div className="page">
-        <div className="page-head">
-          <div>
-            <h1 className="page-title">
-              <AimOutlined className="page-title-icon" />
-              投递方向
-            </h1>
-          </div>
-        </div>
+        <PageHeader icon={<AimOutlined />} title="投递方向" />
         <Card>
-          <Empty description="请先在「简历中心」生成职业画像，再生成投递方向" />
+        <Empty description="请先生成职业画像">
+          <Button type="primary" onClick={() => setRoute('resume')}>前往简历中心</Button>
+        </Empty>
         </Card>
       </div>
     );
@@ -418,36 +416,25 @@ export default function Directions() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">
-            <AimOutlined className="page-title-icon" />
-            投递方向
-          </h1>
-          <p className="page-sub">
-            系统只为你<Text strong>明确勾选并保存</Text>的方向建立任务。可修改搜索词、调整优先级、删除或新增自定义方向。
-          </p>
-        </div>
-        <div className="page-head-extra">
-          <Space wrap size={10}>
-            <Button size="middle" className="btn-uniform" icon={<ReloadOutlined />} onClick={() => void onGenerate()} loading={aiDetailBusy}>
-              根据画像更新
-            </Button>
-            <Button size="middle" className="btn-uniform" icon={<PlusOutlined />} onClick={onAddCustom}>
-              新增自定义方向
-            </Button>
-            <Button size="middle" type="primary" className="btn-uniform" icon={<CheckCircleOutlined />} onClick={onConfirm}>
-              确认方向（{selectedCount}）
-            </Button>
-            {directionPlan?.confirmed && (
-              <span className="direction-confirmed-badge">
-                <span className="direction-confirmed-dot" />
-                已确认
-              </span>
-            )}
-          </Space>
-        </div>
-      </div>
+      <PageHeader icon={<AimOutlined />} title="投递方向">
+        <Space wrap size={10}>
+          <Button size="middle" className="btn-uniform" icon={<ReloadOutlined />} onClick={() => void onGenerate()} loading={aiDetailBusy}>
+            根据画像更新
+          </Button>
+          <Button size="middle" className="btn-uniform" icon={<PlusOutlined />} onClick={onAddCustom}>
+            新增方向
+          </Button>
+          <Button size="middle" type="primary" className="btn-uniform" icon={<CheckCircleOutlined />} onClick={onConfirm}>
+            确认方向（{selectedCount}）
+          </Button>
+          {directionPlan?.confirmed && (
+            <span className="direction-confirmed-badge">
+              <span className="direction-confirmed-dot" />
+              已确认
+            </span>
+          )}
+        </Space>
+      </PageHeader>
 
       {sortedItems.length === 0 ? (
         <Card>

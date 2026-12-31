@@ -428,7 +428,16 @@ export interface MockSession {
     localFallback?: boolean;
     phase2Unavailable?: boolean;
     /** 题库召回摘要（配置页/报告用于说明「这场的题有没有用题库」） */
-    bankRecall?: { candidates: number; poolSize: number; relaxed: boolean; tookMs: number; phase2Candidates?: number } | null;
+    bankRecall?: {
+      candidates: number;
+      poolSize: number;
+      relaxed: boolean;
+      tookMs: number;
+      phase2Candidates?: number;
+      /** 'bm25' = 关键词；'hybrid' = BM25 + 本地向量 RRF 混合召回 */
+      mode?: 'bm25' | 'hybrid';
+      vectorHits?: number;
+    } | null;
     /** 本场实际采用了题库来源的题数 */
     bankHits?: number;
   };

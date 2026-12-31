@@ -5,6 +5,7 @@
  * - 顶部双栏（等高对齐）：简历原文（resume-card：导入/拖拽/粘贴、保存原文、脱敏转图片）｜职业画像（可编辑草稿，AI 生成、失败回退本地规则）
  * - 底部整宽区块：AI 打招呼语提示词（工作台定制：提示词正文 + 打招呼语预览）
  */
+import PageHeader from '@/components/PageHeader';
 import { useRef, useState, useEffect } from 'react';
 import {
   Alert,
@@ -466,16 +467,7 @@ export default function Resume() {
 
   return (
     <div className="page resume-page">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">
-            <FileTextOutlined className="page-title-icon" />简历中心
-          </h1>
-          <p className="page-sub">
-            导入 PDF / DOCX / DOC / MD / TXT，本地解析提取文本（无需联网）；AI 生成可编辑的职业画像与打招呼语提示词（未配置或失败时自动回退本地规则）。
-          </p>
-        </div>
-      </div>
+      <PageHeader icon={<FileTextOutlined />} title="简历中心" />
 
       {warnings.length > 0 && (
         <Alert
@@ -506,10 +498,10 @@ export default function Resume() {
             }
             extra={
               <Space size={8} wrap>
-                <Button icon={<PictureOutlined />} loading={desenBusy} onClick={openDesen}
+                <Button size="small" icon={<PictureOutlined />} loading={desenBusy} onClick={openDesen}
                   disabled={!text.trim()}>脱敏转图片</Button>
-                <Button onClick={() => { setResumeText(text, resumeFileName); message.success('原文已保存'); }}>保存原文</Button>
-                <Button icon={<UploadOutlined />} onClick={() => fileRef.current?.click()}>
+                <Button size="small" onClick={() => { setResumeText(text, resumeFileName); message.success('原文已保存'); }}>保存原文</Button>
+                <Button size="small" icon={<UploadOutlined />} onClick={() => fileRef.current?.click()}>
                   {text.trim() ? '重新导入' : '导入文件'}
                 </Button>
                 <input ref={fileRef} type="file" accept=".pdf,.docx,.doc,.txt,.md,.text" hidden onChange={onPick} />
@@ -534,12 +526,13 @@ export default function Resume() {
                 }}
               >
                 <InboxOutlined className="dz-icon" />
-                <div className="dz-title">点击或拖拽简历文件到此处</div>
-                <div className="dz-sub">100% 本地安全解析 · 单个文件 ≤ 10MB</div>
+                <div className="dz-title">点击或拖入简历</div>
+                <div className="dz-sub">本地解析 · 单个文件不超过 10 MB</div>
                 <div className="file-type-chips">
                   <span className="file-type-chip">PDF</span>
                   <span className="file-type-chip">DOCX</span>
                   <span className="file-type-chip">DOC</span>
+                  <span className="file-type-chip">MD</span>
                   <span className="file-type-chip">TXT</span>
                 </div>
               </div>
@@ -549,7 +542,7 @@ export default function Resume() {
               onChange={(e) => setText(e.target.value)}
               rows={text.trim() ? 18 : 6}
               className={'resume-src-input' + (text.trim() ? '' : ' resume-src-input--empty')}
-              placeholder="在此粘贴简历正文，或点击右上角「重新导入」导入 PDF / DOCX / DOC / MD / TXT"
+              placeholder="也可直接粘贴简历正文"
             />
           </Card>
 
@@ -557,23 +550,20 @@ export default function Resume() {
 
         <Col xs={24} lg={12}>
           <Card
-            title={<><UserOutlined style={{ color: 'var(--brand)', marginRight: 6 }} />职业画像（可编辑草稿）</>}
+            title={<><UserOutlined style={{ color: 'var(--brand)', marginRight: 6 }} />职业画像</>}
             size="small"
             className="resume-card"
             extra={
               <Space size={8} wrap>
-                <Button type="primary" icon={<ThunderboltOutlined />} loading={busy} onClick={onGenerate}>
+                <Button size="small" type="primary" icon={<ThunderboltOutlined />} loading={busy} onClick={onGenerate}>
                   生成职业画像
                 </Button>
-                <Button icon={<SaveOutlined />} onClick={onSave}>保存</Button>
+                <Button size="small" icon={<SaveOutlined />} onClick={onSave}>保存</Button>
               </Space>
             }
           >
             {!draft ? (
-              <EmptyState
-                title="尚未生成职业画像"
-                description="导入简历后点击「生成职业画像」，或先在工作台开启一次自动辅助。"
-              />
+              <EmptyState title={text.trim() ? '点击「生成职业画像」开始分析' : '请先导入或粘贴简历'} />
             ) : (
               <Space direction="vertical" style={{ width: '100%' }} size="small">
                 <div>
@@ -700,7 +690,7 @@ export default function Resume() {
         size="small"
         className="resume-card"
         title={<><SafetyCertificateOutlined style={{ color: 'var(--brand)', marginRight: 6 }} />简历体检</>}
-        extra={<Text type="secondary" style={{ fontSize: 12 }}>纯本地规则 · 不消耗 Token · 不改动简历</Text>}
+        extra={<Text type="secondary" style={{ fontSize: 12 }}>本地分析，不修改原文</Text>}
       >
         <Row gutter={[16, 16]}>
           <Col xs={24} lg={10}>
@@ -712,7 +702,7 @@ export default function Resume() {
                 rows={6}
                 value={checkupJd}
                 onChange={(e) => setCheckupJd(e.target.value)}
-                placeholder="粘贴 JD 可做关键词覆盖体检；留空则只做结构与 ATS 体检"
+                placeholder="粘贴岗位描述可额外检查关键词覆盖率"
               />
               <Space size={8} style={{ marginTop: 8 }}>
                 <Button type="primary" size="small" icon={<SafetyCertificateOutlined />} onClick={onRunCheckup}>
@@ -724,9 +714,10 @@ export default function Resume() {
           </Col>
           <Col xs={24} lg={14}>
             {!checkup ? (
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                体检结果会显示在这里：综合分、关键词覆盖（命中 / 画像有但简历没写 / 真实缺口）、结构与 ATS 风险。
-              </Text>
+              <div className="resume-check-empty">
+                <SafetyCertificateOutlined />
+                体检后可查看评分、简历结构和 ATS 风险
+              </div>
             ) : (
               <div>
                 <Space size={8} wrap style={{ marginBottom: 8 }}>
@@ -776,7 +767,7 @@ export default function Resume() {
       {/* 面试补强方向（P1-5 回流一）：模拟面试的长期弱项 → 简历该补哪一类事实；只读，零 Token */}
       <InterviewFeedbackPanel />
 
-      {/* 底部整宽区块：AI 打招呼语提示词（工作台定制）
+      {/* 底部整宽区块：AI 打招呼语提示词
           独立成行 —— 窄屏（xs 单列堆叠）时必然落在「职业画像」之后，即页面最下方 */}
       <Card
         size="small"
@@ -798,7 +789,7 @@ export default function Resume() {
                 value={customPrompt}
                 onChange={(e) => setCustomPrompt(e.target.value)}
                 rows={10}
-                placeholder="在此编辑 AI 打招呼语提示词，控制生成口吻、开头格式、长度、安全红线等..."
+                placeholder="填写语气、格式与长度要求"
               />
               <p className="resume-block__hint resume-hint-row">
                 <span>留空或默认值用系统内置；同步工作台 / 简历预览 / 求职信</span>
@@ -821,11 +812,8 @@ export default function Resume() {
           <Col xs={24} lg={12}>
             <div className="resume-block">
               <div className="resume-block__head">
-                <span className="resume-block__title">打招呼语预览（测试岗位 JD）</span>
+                <span className="resume-block__title">打招呼语预览</span>
               </div>
-              <p className="resume-block__hint" style={{ marginTop: 0 }}>
-                按上面的提示词为指定岗位生成 1 条招呼语（与工作台同一 AI 链路；测试岗位命中本地硬条件时也不会跳过 AI）。
-              </p>
               <div className="resume-preview-form">
                 <Input
                   value={testJobTitle}
@@ -870,7 +858,7 @@ export default function Resume() {
                       </div>
                     }
                     title="尚未生成打招呼语预览"
-                    description="填写测试岗位 JD 后点击「生成打招呼语」，按工作台提示词生成针对该岗位的 1 条招呼语。请勿替用户承诺薪资、到岗或面试时间。"
+                    description="请勿承诺未经确认的薪资、到岗或面试时间。"
                   />
                 )}
               </div>

@@ -171,12 +171,19 @@ export default function MockInterview({ isVisible = false }: { isVisible?: boole
   // 题库摘要：配置页要能一眼看出「这场有没有题库参与、有多少题可用」
   const bankList = useBankStore((s) => s.banks);
   const bankIndex = useBankStore((s) => s.indexInfo);
+  const bankVectorMode = useBankStore((s) => s.vectorMode);
   const bankSummary = useMemo(() => {
     const enabled = bankList.filter((b) => b.enabled);
     const total = enabled.reduce((n, b) => n + Number(b.count || 0), 0);
     if (!enabled.length) return '没有启用的题库';
-    return `${enabled.length} 个题库 · ${total} 题${bankIndex.count ? `（索引 ${bankIndex.count}）` : '（发起时建索引）'}`;
-  }, [bankList, bankIndex.count]);
+    // 诚实标注召回方式：只有真正可用（向量包已装 + 题库向量索引就绪）才写「混合 / 语义」
+    const recallNote = bankVectorMode === 'ready'
+      ? ' · 召回：混合（关键词 + 语义）'
+      : bankVectorMode === 'syncing'
+        ? ' · 召回：关键词（语义索引构建中）'
+        : ' · 召回：关键词';
+    return `${enabled.length} 个题库 · ${total} 题${bankIndex.count ? `（索引 ${bankIndex.count}）` : '（发起时建索引）'}${recallNote}`;
+  }, [bankList, bankIndex.count, bankVectorMode]);
 
   // ===== 本地交互态 =====
   const [jobTitle, setJobTitle] = useState('');
@@ -753,7 +760,7 @@ export default function MockInterview({ isVisible = false }: { isVisible?: boole
             <Input.TextArea
               value={jdDraft}
               autoSize={{ minRows: 6, maxRows: 14 }}
-              placeholder="把岗位描述整段粘贴进来。JD 是出题与「哪条要求没答到」的依据，越完整越好。"
+              placeholder="粘贴岗位描述，用于出题和评估回答"
               onChange={(e) => setJdDraft(e.target.value)}
               onBlur={() => updateJob({ jdText: jdDraft })}
             />
@@ -1699,9 +1706,9 @@ export default function MockInterview({ isVisible = false }: { isVisible?: boole
     if (!session) {
       return (
         <div className="mi-center">
-          <Empty description="还没有面试记录">
+          <Empty description="选择岗位，开始模拟面试">
             <Space>
-              <Button type="primary" icon={<PlusOutlined />} onClick={onCreate}>新建一场</Button>
+              <Button type="primary" icon={<PlusOutlined />} onClick={onCreate}>新建面试</Button>
               <Button icon={<ImportOutlined />} onClick={() => setJobPickerOpen(true)}>从投递岗位导入</Button>
             </Space>
           </Empty>

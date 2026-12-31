@@ -107,6 +107,8 @@ async function recallForSession(session: MockSession, excludeSourceIds: Set<stri
       poolSize: res.poolSize,
       relaxed: res.relaxed,
       tookMs: res.tookMs,
+      mode: res.mode || 'bm25',
+      vectorHits: res.vectorHits,
     },
   };
 }

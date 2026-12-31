@@ -87,14 +87,14 @@ export default function StoryBankPanel() {
           从简历抽取候选
         </Button>
         <Text type="secondary" style={{ fontSize: 12 }}>
-          只原样摘录简历里「带动作 / 带结果」的行，不改写、不补事实；入库后请自己补上情境与任务。
+          只原样摘录简历内容，确认后入库。
         </Text>
       </Space>
 
       {bank.length === 0 ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={<Text type="secondary" style={{ fontSize: 12 }}>还没有素材。抽取后人工确认才会入库。</Text>}
+          description={<Text type="secondary" style={{ fontSize: 12 }}>暂无素材</Text>}
         />
       ) : (
         <Space direction="vertical" size={6} style={{ width: '100%' }}>

@@ -41,8 +41,16 @@ const ALLOWED_IPC_CHANNELS = new Set([
   'jc:mock-interview-voice-import', 'jc:mock-interview-voice-pack-pick',
   'jc:mock-interview-voice-pack-preview', 'jc:mock-interview-voice-remove',
   'jc:mock-interview-voice-rename', 'jc:mock-interview-voice-usage',
+  // 本地向量模型（状态 / 安装 / 取消 / 删除 / 索引同步 / 检索 / 进度事件）
+  'jc:vector-status', 'jc:vector-install', 'jc:vector-cancel', 'jc:vector-remove',
+  'jc:vector-reset-index', 'jc:vector-sync', 'jc:vector-search', 'jc:vector-rank', 'jc:vector-progress',
   'jc:qualified-jobs-dir-get', 'jc:qualified-jobs-dir-pick', 'jc:qualified-jobs-dir-set', 'jc:read-doc',
   'jc:queue-clear', 'jc:queue-load', 'jc:queue-save', 'jc:queue-save-patch', 'jc:queue-usage',
+  // 浏览器扩展本地桥（A1 只读采集：状态 / 开关 / 白名单 / 配对 / 采集箱 / 事件）
+  'jc:ext-status', 'jc:ext-set-enabled', 'jc:ext-whitelist-set', 'jc:ext-pair-code', 'jc:ext-revoke',
+  'jc:ext-inbox', 'jc:ext-inbox-ack', 'jc:ext-inbox-remove', 'jc:ext-inbox-clear',
+  'jc:ext-captured', 'jc:ext-status-changed', 'jc:ext-match-request', 'jc:ext-match-reply',
+  'jc:ext-sync-request', 'jc:ext-sync-reply',
   'jc:save-file', 'jc:save-pdf', 'jc:save-pdf-batch', 'jc:save-pdf-batch-cancel',
   'jc:save-pdf-batch-progress', 'jc:save-qualified-jobs', 'jc:save-report-pdf', 'jc:show-item',
   'jc:skills-delete', 'jc:skills-import', 'jc:skills-list', 'jc:skills-read',
@@ -222,6 +230,21 @@ const api = {
     return () => ipcRenderer.removeListener('jc:mock-interview-speech-progress', listener);
   },
 
+  // ===== 本地向量模型（可选包：bge-small-zh-v1.5 量化；索引存 <userData>/vector/）=====
+  vectorStatus: () => ipcRenderer.invoke('jc:vector-status'),
+  vectorInstall: (opts) => ipcRenderer.invoke('jc:vector-install', opts || {}),
+  vectorCancel: () => ipcRenderer.invoke('jc:vector-cancel'),
+  vectorRemove: () => ipcRenderer.invoke('jc:vector-remove'),
+  vectorResetIndex: (collection) => ipcRenderer.invoke('jc:vector-reset-index', collection || ''),
+  vectorSync: (payload) => ipcRenderer.invoke('jc:vector-sync', payload || {}),
+  vectorSearch: (payload) => ipcRenderer.invoke('jc:vector-search', payload || {}),
+  vectorRank: (payload) => ipcRenderer.invoke('jc:vector-rank', payload || {}),
+  onVectorProgress: (callback) => {
+    const listener = (_event, p) => callback(p);
+    ipcRenderer.on('jc:vector-progress', listener);
+    return () => ipcRenderer.removeListener('jc:vector-progress', listener);
+  },
+
   // ===== 开机自启动（Windows 登录项）=====
   autostartGet: () => ipcRenderer.invoke('jc:autostart-get'),
   autostartSet: (enabled) => ipcRenderer.invoke('jc:autostart-set', enabled),
@@ -242,6 +265,40 @@ const api = {
   queueSavePatch: (text, seq) => ipcRenderer.invoke('jc:queue-save-patch', text, seq),
   queueClear: () => ipcRenderer.invoke('jc:queue-clear'),
   queueUsage: () => ipcRenderer.invoke('jc:queue-usage'),
+
+  // ===== 浏览器扩展本地桥（A1 只读采集；不提供任何发送/投递能力）=====
+  extensionStatus: () => ipcRenderer.invoke('jc:ext-status'),
+  extensionSetEnabled: (enabled) => ipcRenderer.invoke('jc:ext-set-enabled', Boolean(enabled)),
+  extensionSetWhitelist: (list) => ipcRenderer.invoke('jc:ext-whitelist-set', list),
+  extensionPairCode: () => ipcRenderer.invoke('jc:ext-pair-code'),
+  extensionRevoke: () => ipcRenderer.invoke('jc:ext-revoke'),
+  extensionInbox: () => ipcRenderer.invoke('jc:ext-inbox'),
+  extensionAckInbox: (ids) => ipcRenderer.invoke('jc:ext-inbox-ack', ids),
+  extensionRemoveInbox: (id) => ipcRenderer.invoke('jc:ext-inbox-remove', id),
+  extensionClearInbox: () => ipcRenderer.invoke('jc:ext-inbox-clear'),
+  onExtensionCaptured: (callback) => {
+    const handler = (_event, item) => callback(item);
+    ipcRenderer.on('jc:ext-captured', handler);
+    return () => ipcRenderer.removeListener('jc:ext-captured', handler);
+  },
+  onExtensionStatus: (callback) => {
+    const handler = (_event, st) => callback(st);
+    ipcRenderer.on('jc:ext-status-changed', handler);
+    return () => ipcRenderer.removeListener('jc:ext-status-changed', handler);
+  },
+  // 侧栏「匹配参考」：主进程把岗位发来 → 渲染层用 computeLocalMatch 算完回传（只读计算）
+  onExtensionMatchRequest: (callback) => {
+    const handler = (_event, req) => callback(req);
+    ipcRenderer.on('jc:ext-match-request', handler);
+    return () => ipcRenderer.removeListener('jc:ext-match-request', handler);
+  },
+  extensionMatchReply: (id, result) => ipcRenderer.invoke('jc:ext-match-reply', String(id || ''), result || null),
+  onExtensionSyncRequest: (callback) => {
+    const handler = (_event, request) => callback(request);
+    ipcRenderer.on('jc:ext-sync-request', handler);
+    return () => ipcRenderer.removeListener('jc:ext-sync-request', handler);
+  },
+  extensionSyncReply: (id, result) => ipcRenderer.invoke('jc:ext-sync-reply', id, result),
 
   // 保存定制简历 PDF：渲染进程传 A4 打印 HTML，主进程 printToPDF 后弹出保存对话框写盘
   savePdf: (defaultName, html) => ipcRenderer.invoke('jc:save-pdf', defaultName, html),

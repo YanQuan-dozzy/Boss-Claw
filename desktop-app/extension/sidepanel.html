@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BossClaw 求职助手</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <svg width="0" height="0" class="symbols" aria-hidden="true">
+    <symbol id="i-date" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM8 3v4m8-4v4M3 10h18m-13 5h3"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3M3 12h18M8 8h8M8 16h5"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M3 5h18v5H3zM5 10v10h14V10m-9 4h4"/></symbol>
+    <symbol id="i-form" viewBox="0 0 24 24"><path d="M13 3H5v18h14v-8M9 8h2m-2 9h6m-3-4 1-3 6-6 2 2-6 6z"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><path d="M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21a8 7 0 0 1 16 0"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><path d="M10 2h4l.7 2.6 2.1 1.2 2.6-.6 2 3.5-1.9 2v2.6l1.9 2-2 3.5-2.6-.6-2.1 1.2L14 22h-4l-.7-2.6-2.1-1.2-2.6.6-2-3.5 1.9-2v-2.6l-1.9-2 2-3.5 2.6.6 2.1-1.2zM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5zM8 12l3 3 5-6"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M10 4c0 6-2.5 8.5-8 9 5.5.5 8 3 8 9 .5-6 3-8.5 8-9-5-.5-7.5-3-8-9Zm9-2v6m-3-3h6"/></symbol>
+    <symbol id="i-pc" viewBox="0 0 24 24"><path d="M3 4h18v13H3zM8 21h8m-4-4v4"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6"/></symbol>
+    <symbol id="i-pick" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m3-10 4 11 2-5 5-2z"/></symbol>
+  </svg>
+  <header>
+    <div class="top">
+      <img src="icon.png" width="29" height="29" alt="">
+      <strong class="brand">BossClaw</strong>
+      <span class="spacer"></span>
+      <button class="mode" data-view="settings" data-target="bridge" title="桌面端连接设置">
+        <span id="connDot" class="dot"></span><span id="modeText">独立模式</span>
+      </button>
+      <button id="settingsBtn" data-view="settings" class="gear" aria-label="设置" title="设置"><svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg></button>
+    </div>
+    <nav aria-label="求职助手">
+      <button data-view="capture" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg>采集</button>
+      <button data-view="library"><svg class="icon" aria-hidden="true"><use href="#i-box"/></svg>记录</button>
+      <button data-view="apply"><svg class="icon" aria-hidden="true"><use href="#i-form"/></svg>网申</button>
+      <button data-view="profile"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg>资料</button>
+    </nav>
+  </header>
+  <main>
+    <div class="safety"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>只采集岗位 · 网申审阅后填写 · 不自动投递</div>
+
+    <section id="captureSection" data-panel="capture">
+      <div class="card capture-card">
+        <div class="intro">
+          <div>
+            <h1>采集当前岗位</h1>
+            <p>打开招聘详情页，<br>读取岗位信息和匹配建议。</p>
+          </div>
+          <img width="124" height="100" src="job.svg" alt="">
+        </div>
+        <div class="actions">
+          <button id="extractBtn" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg>读取当前岗位</button>
+          <button id="pickBtn"><svg class="icon" aria-hidden="true"><use href="#i-pick"/></svg>手动选取 JD</button>
+        </div>
+        <button id="listScanBtn" class="shortcut">
+          <span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg></span>
+          <span>采集本页列表<small>BOSS 直聘、猎聘、智联、51job</small></span>
+          <svg class="icon" aria-hidden="true"><use href="#i-next"/></svg>
+        </button>
+        <p id="statusLine" role="status" class="hint"></p>
+        <button class="link" id="scanResultBtn" data-view="library" data-filter="incomplete" hidden>查看待补 JD 的记录 ›</button>
+      </div>
+
+      <div id="preview" hidden>
+        <div class="card">
+          <div class="row">
+            <h2 id="previewTitle">核对岗位信息</h2>
+            <span class="spacer"></span>
+            <button class="link" id="closePreview">关闭预览</button>
+          </div>
+          <p id="metaLine" class="hint"></p>
+          <label class="field">岗位名称
+            <input id="fTitle" type="text" maxlength="200" placeholder="岗位名称">
+          </label>
+          <label class="field">公司
+            <input id="fCompany" type="text" maxlength="120" placeholder="公司名称">
+          </label>
+          <div class="row2">
+            <label class="field">地点
+              <input id="fLoc" type="text" maxlength="120" placeholder="城市 / 区域">
+            </label>
+            <label class="field">薪资
+              <input id="fSalary" type="text" maxlength="80" placeholder="如 30-50K">
+            </label>
+          </div>
+          <label class="field">JD 正文
+            <textarea id="fDesc" rows="5" maxlength="20000" placeholder="岗位职责 / 任职要求"></textarea>
+          </label>
+          <button id="captureBtn" class="primary wide">保存到本机</button>
+          <p id="saveStatus" class="hint" role="status"></p>
+        </div>
+        <div id="matchBox" class="card" hidden>
+          <div class="row">
+            <h2>匹配参考</h2>
+            <span class="spacer"></span>
+            <button id="rematchBtn" class="link">重新评估</button>
+          </div>
+          <div class="row match-head">
+            <span id="matchBadge" class="badge">—</span>
+            <strong id="matchScore"></strong>
+          </div>
+          <p id="matchHint" class="hint" role="status"></p>
+          <p id="matchPreference" class="hint" hidden></p>
+          <button class="link" data-view="profile" id="matchProfileBtn" hidden>填写技能或简历 ›</button>
+          <p id="matchSeniority" class="hint"></p>
+          <div id="matchEvidenceWrap" hidden>
+            <div class="label">已匹配</div>
+            <div id="matchEvidence" class="chips"></div>
+          </div>
+          <div id="matchGapsWrap" hidden>
+            <div class="label">资料未体现的要求</div>
+            <div id="matchGaps" class="chips"></div>
+          </div>
+          <div id="matchBlocksWrap" hidden>
+            <div class="label">硬约束提醒</div>
+            <div id="matchBlocks" class="chips"></div>
+          </div>
+          <div id="matchGreetingWrap" hidden>
+            <label class="field">招呼语草稿 · 核对后自行发送
+              <textarea id="matchGreeting" rows="4" readonly></textarea>
+            </label>
+            <button id="copyGreetingBtn" class="wide">复制招呼语</button>
+          </div>
+          <button id="setupAi" class="link" data-view="settings" data-target="aiDetails"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg>配置 AI 分析</button>
+          <div id="aiActions" hidden>
+            <p class="hint" id="aiDestination"></p>
+            <div class="actions">
+              <button id="aiAnalyzeBtn">AI 分析岗位</button>
+              <button id="aiGreetingBtn">AI 重写招呼语</button>
+            </div>
+          </div>
+          <div id="aiResult" class="ai-result" role="status" hidden></div>
+        </div>
+      </div>
+
+      <div id="overview">
+        <div class="row section-title">
+          <h2>我的采集</h2>
+          <span class="spacer"></span>
+          <button class="link" data-view="library" data-filter="all">全部记录 <svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+        </div>
+        <div class="card library-summary">
+          <div class="stats">
+            <button data-view="library" data-filter="new"><strong id="freshCount">0</strong>新采集</button>
+            <button data-view="library" data-filter="incomplete"><strong id="todoCount">0</strong>待补 JD</button>
+            <button data-view="library" data-filter="applied"><strong id="appliedCount">0</strong>已投</button>
+          </div>
+          <button id="dueBanner" data-view="library" data-filter="due" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#i-date"/></svg>
+            <span id="dueLabel"></span><span class="spacer"></span>
+            <svg class="icon" aria-hidden="true"><use href="#i-next"/></svg>
+          </button>
+          <div id="recentJobs"></div>
+        </div>
+        <div class="card" id="profileTip">
+          <button class="shortcut" data-view="profile">
+            <span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg></span>
+            <span>完善本地资料<small>填写技能或粘贴简历，查看匹配分</small></span>
+            <svg class="icon" aria-hidden="true"><use href="#i-next"/></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section id="localBox" data-panel="library" hidden>
+      <div class="row section-title"><h1>采集记录</h1><span id="localStats" class="small"></span></div>
+      <div class="row" id="syncBar" hidden>
+        <span class="dot" id="syncDot"></span>
+        <span id="syncSummary" role="status"></span>
+        <button class="link" id="syncNow">立即同步</button>
+      </div>
+      <div class="search">
+        <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+        <input type="search" id="jobSearch" aria-label="搜索岗位、公司、位置、薪资、JD 或备注" placeholder="搜岗位、JD、备注">
+        <select id="jobFilter" aria-label="筛选采集记录">
+          <option value="all">全部</option>
+          <option value="starred">已收藏</option>
+          <option value="due">到期跟进</option>
+          <option value="planned">已安排</option>
+          <option value="new">新采集</option>
+          <option value="incomplete">待补 JD</option>
+          <option value="applied">已投</option>
+          <option value="ignored">已忽略</option>
+          <option value="fit">符合偏好</option>
+          <option value="unfit">不符合偏好</option>
+        </select>
+      </div>
+      <details class="tools">
+        <summary>导入、导出与清空</summary>
+        <p class="hint">本机保留最近 <span id="maxJobs"></span> 条，超出后会移除最早的记录。导出包含全部岗位、备注与跟进记录。恢复请用 JSON，新导入的岗位需手动关联工作台。</p>
+        <div class="row">
+          <button id="importJsonBtn" class="link">导入 JSON</button>
+          <button id="exportJsonBtn" class="link">导出 JSON</button>
+          <button id="exportCsvBtn" class="link">导出 CSV</button>
+          <input id="importFileInput" type="file" accept="application/json,.json" hidden>
+          <button id="clearJobsBtn" class="link danger">清空记录</button>
+        </div>
+      </details>
+      <p id="localHint" class="hint" role="status"></p>
+      <div id="jobList"></div>
+      <div id="localEmpty" class="card empty">
+        <p id="emptyText"></p>
+        <button id="emptyAction" class="link">去采集</button>
+      </div>
+      <button id="moreJobs" class="wide" hidden>查看更多</button>
+    </section>
+
+    <section id="autofillBox" data-panel="apply" hidden>
+      <div class="card">
+        <div class="row">
+          <h1>网申辅助填写</h1>
+          <span class="spacer"></span>
+          <label class="toggle"><input id="afEnabled" type="checkbox" role="switch"> 启用</label>
+        </div>
+        <p class="hint err" id="afToggleHint" role="status"></p>
+        <p class="hint">扫描网申表单后，逐项核对建议值。只填入你勾选的字段，不提交表单。</p>
+        <p class="hint">不填写密码、验证码、证件和支付信息。附件与条款请在原网页处理。</p>
+        <button class="link" data-view="profile" data-target="facts">编辑网申资料与问答 ›</button>
+        <div id="afBody" hidden>
+          <button id="afScanBtn" class="primary wide">扫描当前页表单</button>
+          <p id="afStatus" class="hint" role="status"></p>
+          <div id="afList"></div>
+          <div class="sticky" id="afReview" hidden>
+            <button id="afFillBtn" class="primary wide" disabled>填入所选字段</button>
+            <p class="hint">仅在核对后填入，不提交表单</p>
+          </div>
+        </div>
+      </div>
+      <details class="card">
+        <summary>本机填写记录</summary>
+        <p class="hint">仅保留最近 100 个字段的名称、来源、时间和结果，不记录填写值。</p>
+        <div id="afHistory"></div>
+        <button id="clearHistoryBtn" class="link danger" hidden>清空填写记录</button>
+      </details>
+    </section>
+
+    <section id="profileDetails" data-panel="profile" hidden>
+      <div class="card">
+        <h1>本地资料</h1>
+        <p class="hint">填写技能或简历即可在本机估算匹配度。资料保存在此浏览器，网申只使用已保存的信息。</p>
+        <div>
+          <label class="field">技能（逗号分隔）
+            <input id="pSkills" type="text" maxlength="600" placeholder="React、TypeScript、Node.js">
+          </label>
+          <label class="field">工作年限
+            <input id="pYears" type="number" min="0" max="40" step="1" placeholder="如 3">
+          </label>
+        </div>
+        <div class="row2">
+          <label class="field">目标城市
+            <input id="pCity" type="text" maxlength="60" placeholder="如 北京">
+          </label>
+          <label class="field">学历
+            <input id="pDegree" type="text" maxlength="30" placeholder="如 本科">
+          </label>
+        </div>
+        <label class="field">意向方向
+          <input id="pDirection" type="text" maxlength="80" placeholder="如 前端开发">
+        </label>
+
+        <label class="field">简历文本（选填）
+          <textarea id="pResume" rows="4" maxlength="20000" placeholder="粘贴与求职相关的经历"></textarea>
+        </label>
+        <div class="row">
+          <button id="resumeParseBtn" type="button">AI 解析简历</button>
+        </div>
+        <p id="resumeParseHint" class="hint" role="status"></p>
+        <p class="hint">主动调用 AI 分析或重写时，相关资料和简历会发送至你设置的接口。</p>
+      </div>
+      <details class="card" id="facts">
+        <summary>网申资料</summary>
+        <div class="row2">
+          <label class="field">姓名
+            <input id="pName" type="text" maxlength="60" placeholder="张三">
+          </label>
+          <label class="field">手机
+            <input id="pPhone" type="text" maxlength="30" placeholder="13800000000">
+          </label>
+        </div>
+        <div class="row2">
+          <label class="field">邮箱
+            <input id="pEmail" type="text" maxlength="120" placeholder="name@example.com">
+          </label>
+          <label class="field">性别
+            <input id="pGender" type="text" maxlength="10" placeholder="男 / 女">
+          </label>
+        </div>
+        <div class="row2">
+          <label class="field">出生年月
+            <input id="pBirthday" type="text" maxlength="30" placeholder="1998-06">
+          </label>
+          <label class="field">毕业时间
+            <input id="pGraduationDate" type="text" maxlength="30" placeholder="2024-06">
+          </label>
+        </div>
+        <div class="row2">
+          <label class="field">毕业院校
+            <input id="pSchool" type="text" maxlength="80" placeholder="如 某某大学">
+          </label>
+          <label class="field">专业
+            <input id="pMajor" type="text" maxlength="80" placeholder="如 计算机科学与技术">
+          </label>
+        </div>
+        <div class="row2">
+          <label class="field">当前 / 最近公司
+            <input id="pCurrentCompany" type="text" maxlength="80" placeholder="可选">
+          </label>
+          <label class="field">当前 / 最近职位
+            <input id="pCurrentTitle" type="text" maxlength="80" placeholder="可选">
+          </label>
+        </div>
+      </details>
+      <details class="card" id="qaDetails">
+        <summary>网申问答库</summary>
+        <p class="hint">预置 10 个常见问题。只填写确定的答案，留空的问题由你在网申时处理。</p>
+        <div id="qaList"></div>
+      </details>
+      <div class="sticky">
+        <button id="saveProfileBtn" class="primary wide">保存本地资料</button>
+        <p id="profileHint" class="hint" role="status"></p>
+      </div>
+    </section>
+
+    <section data-panel="settings" hidden>
+      <div class="row section-title">
+        <h1>设置</h1>
+        <span class="spacer"></span>
+        <button class="link" id="backBtn">返回</button>
+      </div>
+      <details class="card" id="bridge" open>
+        <summary><svg class="icon" aria-hidden="true"><use href="#i-pc"/></svg>连接桌面端 <span class="small">可选</span></summary>
+        <div class="row">
+          <strong id="connText" role="status">检测本机服务中…</strong>
+          <button id="retryBtn" class="link">重新检测</button>
+        </div>
+        <p id="connHint" class="hint" role="status"></p>
+        <div id="pairRow" class="row">
+          <input id="codeInput" class="code" aria-label="8 位配对码" maxlength="8" placeholder="8 位配对码" autocomplete="off" spellcheck="false">
+          <button id="pairBtn" class="primary">配对</button>
+        </div>
+        <div id="pairedRow" class="row small" hidden>
+          <span id="pairedInfo"></span>
+          <button id="unpairBtn" class="link danger">解除配对</button>
+        </div>
+        <details class="tools">
+          <summary>本机接收端口</summary>
+          <p class="hint">仅连接 127.0.0.1。默认从 17651 开始检测 10 个端口，也可填写桌面端显示的端口。</p>
+          <div class="row">
+            <input id="portInput" aria-label="本机接收端口" type="number" min="1024" max="65535" step="1">
+            <button id="savePortBtn">保存并重连</button>
+          </div>
+        </details>
+      </details>
+      <details id="aiDetails" class="card">
+        <summary><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg>AI 分析设置 <span class="small" id="aiState">可选</span></summary>
+        <p class="hint">使用 OpenAI 兼容接口。Key 只存本机。主动分析或重写时，扩展直接向所选服务发送当前岗位字段、相关本地资料、简历和指令，不发送整页 HTML。</p>
+        <label class="field">服务商预设
+          <select id="aiProvider"></select>
+        </label>
+        <label class="field">Base URL
+          <input id="aiBaseUrl" type="text" placeholder="如 https://api.deepseek.com/v1">
+        </label>
+        <div class="row2">
+          <label class="field">模型
+            <input id="aiModel" type="text" placeholder="如 deepseek-chat">
+          </label>
+          <label class="field">API Key
+            <input id="aiKey" type="password" autocomplete="off" placeholder="sk-...">
+          </label>
+        </div>
+        <label class="field">岗位分析指令（可选）
+          <textarea id="aiCustomSkill" rows="3" maxlength="4000" placeholder="留空则使用内置 skill「岗位分析」"></textarea>
+        </label>
+        <div class="row">
+          <button id="aiSaveBtn" class="primary" type="button">保存</button>
+          <button id="aiTestBtn" type="button">测试连接</button>
+        </div>
+        <p id="aiSettingHint" class="hint" role="status"></p>
+      </details>
+      <details class="card" id="prefDetails">
+        <summary><svg class="icon" aria-hidden="true"><use href="#i-pick"/></svg>求职偏好与匹配 <span class="small" id="prefState">未设置</span></summary>
+        <p class="hint">保存在本机，用于在采集预览和记录中标记是否符合偏好，不会自动投递或发送消息。</p>
+        <label class="field">目标城市
+          <input id="prefCities" type="text" maxlength="200" placeholder="如 北京、上海（逗号分隔）">
+        </label>
+        <div class="row2">
+          <label class="field">求职类型
+            <select id="prefJobType">
+              <option value="any">不限</option>
+              <option value="fulltime">全职</option>
+              <option value="internship">实习</option>
+              <option value="parttime">兼职</option>
+            </select>
+          </label>
+          <label class="field">期望月薪下限（K）
+            <input id="prefMinSalary" type="number" min="0" max="500" step="1" placeholder="0 表示不限">
+          </label>
+        </div>
+        <label class="field">岗位关键词（任一命中）
+          <input id="prefInclude" type="text" maxlength="300" placeholder="如 前端、React">
+        </label>
+        <label class="field">排除关键词
+          <input id="prefExclude" type="text" maxlength="300" placeholder="如 外包、驻场">
+        </label>
+        <label class="field">排除公司
+          <input id="prefCompanies" type="text" maxlength="400" placeholder="公司名包含这些词时标记不符合">
+        </label>
+        <div class="row2">
+          <label class="field">推荐最低分
+            <input id="matchStrongMin" type="number" min="0" max="100" step="1" value="81">
+          </label>
+          <label class="field">匹配最低分
+            <input id="matchMin" type="number" min="0" max="100" step="1" value="65">
+          </label>
+        </div>
+        <label class="field">谨慎最低分
+          <input id="matchCautiousMin" type="number" min="0" max="100" step="1" value="50">
+        </label>
+        <label class="field">本机记录上限（100–1000）
+          <input id="recordsMaxJobs" type="number" min="100" max="1000" step="50" value="300">
+        </label>
+        <div class="row">
+          <button id="settingsSaveBtn" class="primary" type="button">保存设置</button>
+          <button id="settingsResetBtn" type="button">恢复默认</button>
+        </div>
+        <p id="settingsHint" class="hint" role="status"></p>
+        <details class="tools">
+          <summary>备份与恢复设置</summary>
+          <p class="hint">导出仅含偏好、匹配阈值与记录上限，不含 AI 密钥、配对信息与采集记录。</p>
+          <div class="row">
+            <button id="settingsExportBtn" class="link" type="button">导出设置</button>
+            <button id="settingsImportBtn" class="link" type="button">导入设置</button>
+            <input id="settingsImportInput" type="file" accept="application/json,.json" hidden>
+          </div>
+        </details>
+      </details>
+      <details class="card" id="diagDetails">
+        <summary><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>当前页面诊断</summary>
+        <p class="hint">只读检查当前页面的岗位提取结果，不保存、不修改页面。</p>
+        <button id="diagBtn" type="button">检测当前页面</button>
+        <p id="diagResult" class="hint diag-result" role="status"></p>
+      </details>
+      <details class="card">
+        <summary><svg class="icon" aria-hidden="true"><use href="#i-box"/></svg>本机数据</summary>
+        <p class="hint">清除采集、资料、问答、填写记录、网申开关、AI 配置与独立设置。保留桌面端配对与端口，工作台中的岗位不受影响。</p>
+        <button id="wipeAllBtn" class="link danger">清除本机数据</button>
+        <p id="wipeHint" class="hint" role="status"></p>
+      </details>
+      <footer>BossClaw 求职助手 · v0.3.0</footer>
+    </section>
+  </main>
+  <template id="starTemplate">
+    <button class="star" data-act="star" aria-label="收藏岗位">
+      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 2.9 5.95 6.6.95-4.75 4.64 1.12 6.55L12 18l-5.87 3.09 1.12-6.55L2.5 9.9l6.6-.95Z"/></svg>
+    </button>
+  </template>
+  <dialog id="trackDialog" aria-labelledby="trackHeading">
+    <h2 id="trackHeading">备注与跟进</h2>
+    <p id="trackTitle" class="hint"></p>
+    <label class="field">备注
+      <textarea id="trackNote" maxlength="1000" rows="4" placeholder="例如，周五面试前准备作品集" autofocus></textarea>
+    </label>
+    <label class="field">下次跟进
+      <input id="trackDate" type="date" min="1000-01-01" max="9999-12-31">
+    </label>
+    <div class="row track-days">
+      <button data-days="0">今天</button>
+      <button data-days="3">3 天后</button>
+      <button data-days="7">一周后</button>
+      <button id="clearDate" class="link">清除日期</button>
+    </div>
+    <label class="field">本次跟进（可选）
+      <textarea id="trackEntry" maxlength="200" rows="2" placeholder="记录沟通结果或下一步行动"></textarea>
+    </label>
+    <details id="trackLog" hidden>
+      <summary id="trackCount"></summary>
+      <ol id="trackEntries"></ol>
+    </details>
+    <p class="hint" id="trackScope"></p>
+    <p id="trackError" class="hint err" role="alert"></p>
+    <div class="actions">
+      <button id="trackCancel">取消</button>
+      <button id="trackSave" class="primary">保存</button>
+    </div>
+  </dialog>
+  <script src="localStore.js"></script>
+  <script src="qaBank.js"></script>
+  <script src="fillProfile.js"></script>
+  <script src="ai.js"></script>
+  <script src="settings.js"></script>
+  <script src="sidepanel.js"></script>
+</body>
+</html>

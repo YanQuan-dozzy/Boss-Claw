@@ -702,9 +702,29 @@ export interface FollowupState {
   drafts?: { day: number; text: string; at: number }[];
 }
 
+export type TrackingClocks = Record<'starred' | 'note' | 'status' | 'followUp', number>;
+export interface TrackingEntry {
+  at: number;
+  origin: 'desktop' | 'extension';
+  text: string;
+}
+
 export interface PendingItem {
   id: string;
   runId?: string;
+  /**
+   * 外部采集来源标记（浏览器扩展 A1）：'extension' 的条目是「外部岗位」，
+   * 可匹配 / 定制简历 / 模拟面试，但**永不进入投递或自动沟通队列**
+   * （护栏统一走 extensionCapture.ts::isExternalPending）。
+   */
+  source?: 'extension';
+  /** 外部申请只记录用户反馈，不写引擎 sentAt 或站内跟进队列。 */
+  externalAppliedAt?: number;
+  externalAppliedBy?: 'page_signal';
+  externalFollowUp?: string;
+  externalHistory?: TrackingEntry[];
+  trackingClocks?: TrackingClocks;
+  trackingRevision?: number;
   job: JobMeta;
   analysis?: JobAnalysis;
   task?: unknown;
@@ -781,7 +801,7 @@ export interface PendingItem {
    */
   diagnostics?: DiagnosticStep[];
   /**
-   * 用户备注（≤200 字，只存本地）。可参与搜索匹配，但**绝不喂给模型**，
+   * 用户备注（普通岗位 200 字，扩展岗位 1000 字）。可参与搜索匹配，但**绝不喂给模型**，
    * 也不进统计/导出报表，避免隐私外泄与被模型当成事实引用。
    */
   userNote?: string;

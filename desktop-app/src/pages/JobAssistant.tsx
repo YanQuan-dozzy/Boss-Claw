@@ -6,6 +6,7 @@
  * - 定制结果（TailorResultView：七模块 doc + 匹配评分 + 要点对照 + 求职信，可导出 PDF / 存打招呼语）
  * - 历史定制记录（本地最近 HISTORY_MAX 条，可载入/删除）
  */
+import PageHeader from '@/components/PageHeader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert, Avatar, Button, Card, Checkbox, Divider, Form, Input, List, Modal, Progress, Radio, Select, Space, Tag, Tooltip, Typography, Upload, message,
@@ -620,17 +621,7 @@ export default function JobAssistant() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">
-            <RobotOutlined className="page-title-icon" />定制简历
-          </h1>
-          <p className="page-sub">
-            直接选择工作台筛选的岗位，AI 基于简历生成定制内容：匹配评分、要点对照、重点经历、
-            求职打招呼语与优化建议，并可一键导出适配的简历 PDF。
-          </p>
-        </div>
-      </div>
+      <PageHeader icon={<RobotOutlined />} title="定制简历" />
 
       {batchItems.length > 0 && (
         <Card className="tailor-batch-card" size="small" style={{ marginBottom: 16 }} title={<Space><RobotOutlined />批量定制简历<Tag>{batchItems.length} 个岗位</Tag><Tooltip title="逐岗串行生成并保存历史；单岗失败不影响后续岗位，可随时停止或续跑，完成后可一次导出 PDF。"><QuestionCircleOutlined style={{ fontSize: 13, opacity: 0.65 }} /></Tooltip></Space>}>
@@ -665,25 +656,41 @@ export default function JobAssistant() {
       )}
 
       <Card size="small" style={{ marginBottom: 16 }} title={<Space><FileTextOutlined style={{ color: 'var(--brand)' }} />岗位信息<Tooltip title="待确认、待投递、已投递等岗位均可选择：选 1 个自动带入岗位名称与要求；选多个可直接批量定制并批量导出 PDF。"><QuestionCircleOutlined style={{ fontSize: 13, opacity: 0.65 }} /></Tooltip></Space>}>
-        <Space size={12} wrap style={{ marginBottom: 12, width: '100%' }}>
-          <Select
-            data-testid="tailor-job-select"
-            mode="multiple"
-            placeholder={importableJobs.length ? '选择岗位：选 1 个=带入单岗，选多个=批量定制' : '暂无岗位，请先到工作台采集或加入任务'}
-            style={{ minWidth: 400, maxWidth: '100%', flex: '1 1 400px' }}
-            value={selectedJobIds}
-            onChange={onSelectJobs}
-            disabled={generating}
-            allowClear
-            showSearch
-            optionFilterProp="label"
-            notFoundContent="暂无匹配的岗位"
-            options={importableJobs.map((p) => ({
-              value: p.id,
-              label: tailorJobLabel(p),
-            }))}
-          />
-        </Space>
+        <div className="tailor-job-fields">
+          <div>
+            <label className="field-label" htmlFor="tailor-job-select">工作台岗位</label>
+            <Select
+              id="tailor-job-select"
+              data-testid="tailor-job-select"
+              mode="multiple"
+              placeholder={importableJobs.length ? '选择一个或多个岗位' : '暂无岗位，可手动填写'}
+              style={{ width: '100%' }}
+              maxTagCount="responsive"
+              value={selectedJobIds}
+              onChange={onSelectJobs}
+              disabled={generating}
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              notFoundContent="暂无匹配的岗位"
+              options={importableJobs.map((p) => ({
+                value: p.id,
+                label: tailorJobLabel(p),
+              }))}
+            />
+          </div>
+          <div>
+            <label className="field-label" htmlFor="tailor-job-title">岗位名称 <Text type="danger">*</Text></label>
+            <Input
+              id="tailor-job-title"
+              placeholder="如：前端开发工程师（实习）"
+              value={jobTitle}
+              onChange={(e) => onEditJob('title', e.target.value)}
+              disabled={generating}
+              maxLength={60}
+            />
+          </div>
+        </div>
         {importedSource && importedSource !== 'description' && (
           <Alert
             type="warning"
@@ -694,43 +701,32 @@ export default function JobAssistant() {
               : '该岗位仅保存了基本信息，定制结果会参考这些信息；采集完整岗位描述后适配会更准确。'}
           />
         )}
-        <Space direction="vertical" style={{ width: '100%' }} size={12}>
-          <div>
-            <Text strong style={{ display: 'block', marginBottom: 6 }}>岗位名称 <Text type="danger">*</Text></Text>
-            <Input
-              placeholder="如：前端开发工程师（实习）"
-              value={jobTitle}
-              onChange={(e) => onEditJob('title', e.target.value)}
-              disabled={generating}
-              maxLength={60}
-            />
-          </div>
-          <div>
-            <Text strong style={{ display: 'block', marginBottom: 6 }}>岗位要求 <Text type="danger">*</Text></Text>
-            <Input.TextArea
-              placeholder="选择工作台岗位后自动填入，也可手动补充岗位职责与任职要求…"
-              value={jobDesc}
-              onChange={(e) => onEditJob('description', e.target.value)}
-              disabled={generating}
-              rows={7}
-              maxLength={6000}
-              showCount
-            />
-            {jdLooksNoisy(jobDesc) && (
-              <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <Tag color="orange" icon={<ExclamationCircleOutlined />}>检测到无关内容</Tag>
-                <Button size="small" icon={<DeleteOutlined />} disabled={generating} onClick={() => onEditJob('description', cleanJobDescription(jobDesc))}>
-                  一键清理
-                </Button>
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  去除「去App 与BOSS随时沟通 / 热门职位推荐区」等无关内容
-                </Text>
-              </div>
-            )}
-          </div>
-        </Space>
+        <div className="tailor-job-requirements">
+          <label className="field-label" htmlFor="tailor-requirements">岗位要求 <Text type="danger">*</Text></label>
+          <Input.TextArea
+            id="tailor-requirements"
+            placeholder="填写岗位职责与任职要求"
+            value={jobDesc}
+            onChange={(e) => onEditJob('description', e.target.value)}
+            disabled={generating}
+            rows={7}
+            maxLength={6000}
+            showCount
+          />
+          {jdLooksNoisy(jobDesc) && (
+            <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Tag color="orange" icon={<ExclamationCircleOutlined />}>检测到无关内容</Tag>
+              <Button size="small" icon={<DeleteOutlined />} disabled={generating} onClick={() => onEditJob('description', cleanJobDescription(jobDesc))}>
+                一键清理
+              </Button>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                去除「去App 与BOSS随时沟通 / 热门职位推荐区」等无关内容
+              </Text>
+            </div>
+          )}
+        </div>
 
-        <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+        <div style={{ marginTop: 24, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <Space size={12}>
             <Button
               type="primary"
@@ -743,12 +739,12 @@ export default function JobAssistant() {
               AI 生成定制简历
             </Button>
             {!hasResume && (
-              <Text type="warning" style={{ fontSize: 12 }}>未解析简历：请先到「简历中心」上传并生成职业画像</Text>
+              <Text type="warning" style={{ fontSize: 12 }}>请先在简历中心导入简历并生成职业画像</Text>
             )}
           </Space>
           {!config.model?.apiKey && (
             <Text type="secondary" style={{ fontSize: 12 }}>
-              未配置 AI 时将按本地模板生成（摘要 + 打招呼语占位），建议在「设置 → AI」中填写密钥。
+              未配置 AI，当前使用本地模板。
             </Text>
           )}
         </div>
@@ -790,22 +786,15 @@ export default function JobAssistant() {
         extra={
           <Space size={8}>
             <Button size="small" icon={<UploadOutlined />} loading={materialBusy} disabled={generating} onClick={onPickMaterial}>
-              经历信息导入
+              导入材料
             </Button>
           </Space>
         }
       >
         <p className="tailor-materials-hint">
-          简历里漏写的实习 / 项目 / 论文 / 获奖等真实经历，可导入 PDF、DOCX、DOC、MD、TXT 作为补充材料：
-          <b>定制简历与「岗位要点对照」会参考它补齐缺失内容</b>。
-          应用内只记录文件路径、不保存内容，每次生成时从磁盘现读——你在外部改了素材文件即时生效；
-          它<b>只作用在本页的定制简历</b>，不会改动「简历中心」的简历原文与职业画像，也不影响工作台评分口径。
+          可导入 PDF、DOCX、DOC、MD 或 TXT 补充经历。仅保存路径，生成时读取文件，不修改简历原文和画像。
         </p>
-        {materials.length === 0 ? (
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            暂无补充材料。当「岗位要点对照」出现「可补充」的要点时，可把对应经历整理成文件后从这里导入。
-          </Text>
-        ) : (
+        {materials.length > 0 && (
           <List
             size="small"
             dataSource={materials}
@@ -852,7 +841,7 @@ export default function JobAssistant() {
         extra={<Text type="secondary" style={{ fontSize: 12 }}>本地保存最近 {HISTORY_MAX} 条</Text>}
       >
         {history.length === 0 ? (
-          <Text type="secondary">暂无记录，生成定制结果后自动保存。</Text>
+          <Text type="secondary">暂无记录</Text>
         ) : (
           <List
             size="small"

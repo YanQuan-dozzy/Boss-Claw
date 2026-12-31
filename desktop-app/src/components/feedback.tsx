@@ -23,8 +23,9 @@ interface EmptyStateProps {
 export function EmptyState({ title = '暂无内容', description, icon, action, size = 'default' }: EmptyStateProps) {
   return (
     <Empty
-      image={icon ?? <InboxOutlined style={{ fontSize: size === 'large' ? 72 : 48 }} />}
-      imageStyle={size === 'large' ? { height: 96 } : undefined}
+      className="empty-state"
+      image={icon ?? <InboxOutlined style={{ fontSize: size === 'large' ? 56 : 34 }} />}
+      imageStyle={{ height: size === 'large' ? 72 : 44 }}
       description={
         <div className="empty-state-text">
           <div className="empty-state-title">{title}</div>

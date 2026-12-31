@@ -12,6 +12,8 @@ const os = require('node:os');
 const { spawn, execFile } = require('node:child_process');
 // 本地控制桥（供外部 agent / MCP 操作运行中的应用；默认关闭，见 control-bridge.cjs 的开启条件）
 const { startControlBridge, resolveEnablement } = require('./control-bridge.cjs');
+// 浏览器扩展本地桥（A1 采集通道：只读采集 + 采集箱；默认关闭，设置页显式开启；不提供任何发送/投递能力）
+const { createExtensionBridge } = require('./extensionBridge.cjs');
 // 内置浏览器「主世界」反检测补丁 + 指纹自检（补丁本体与探针同一模块，见文件头说明）
 const stealth = require('./preload/stealth.cjs');
 // 模拟面试会话仓储（主进程文件数据；不进 localStorage / 现有备份体系，见 mockInterviewRepo.cjs 头注释）
@@ -25,6 +27,8 @@ const scheduleTimer = require('./scheduleTimer.cjs');
 // 语音运行时（utilityProcess 宿主 + 模型安装）；仅在模拟面试朗读时懒加载，不影响启动
 const speechInstall = require('./speechInstall.cjs');
 const speechService = require('./speechService.cjs');
+// 本地向量模型（可选包 + 薄语义层）：工作台语义搜索 / 找相似 / 面试题库混合召回
+const vectorService = require('./vectorService.cjs');
 // 克隆音色的参考音频存储（<userData>/speech/voices/）
 const speechVoiceRepo = require('./mockInterviewVoiceRepo.cjs');
 const speechVoicePack = require('./mockInterviewVoicePack.cjs');
@@ -523,6 +527,35 @@ let mainWindow = null;
 let bridgeProcess = null;
 // 本地控制桥句柄（BOSSCLAW_CONTROL=1 时才非空）
 let controlBridge = null;
+// 浏览器扩展本地桥句柄（设置页开启「本地接收」后启动；默认关闭）
+let extensionBridge = null;
+// 扩展 /match 的渲染层往返：reqId -> { resolve, timer }
+const pendingExtMatches = new Map();
+const pendingExtSync = new Map();
+
+/**
+ * 匹配和岗位跟踪使用独立的 IPC 通道及请求表。渲染层 6s 内没有回复则返回 null。
+ */
+function requestExtensionRenderer(channel, pendingRequests, payload) {
+  return new Promise((resolve) => {
+    const wc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+    if (!wc) { resolve(null); return; }
+    const id = `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const timer = setTimeout(() => {
+      if (!pendingRequests.has(id)) return;
+      pendingRequests.delete(id);
+      resolve(null);
+    }, 6000);
+    pendingRequests.set(id, { resolve, timer });
+    try {
+      wc.send(channel, { id, ...payload });
+    } catch {
+      clearTimeout(timer);
+      pendingRequests.delete(id);
+      resolve(null);
+    }
+  });
+}
 
 // ===== 托盘常驻 / 系统通知 =====
 // 背景：定时任务调度器（src/lib/scheduler.ts）是渲染层模块级单例，投递引擎也跑在渲染层，
@@ -2346,6 +2379,76 @@ safeHandle('jc:queue-usage', async () => {
   }
 });
 
+// ===== 浏览器扩展本地桥（A1 采集通道）=====
+// 跟踪信息和匹配分别走独立的请求通道，不提供发送、投递、写页面字段的能力。
+function extBridgeOrError() {
+  if (extensionBridge) return extensionBridge;
+  return null;
+}
+safeHandle('jc:ext-status', async () => {
+  const b = extBridgeOrError();
+  return b ? b.status() : { ok: false, error: '浏览器扩展桥未初始化' };
+});
+safeHandle('jc:ext-set-enabled', async (_event, enabled) => {
+  const b = extBridgeOrError();
+  if (!b) return { ok: false, error: '浏览器扩展桥未初始化' };
+  try { return await b.setEnabled(Boolean(enabled)); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+});
+safeHandle('jc:ext-whitelist-set', async (_event, list) => {
+  const b = extBridgeOrError();
+  if (!b) return { ok: false, error: '浏览器扩展桥未初始化' };
+  try { return b.setWhitelist(list); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+});
+safeHandle('jc:ext-pair-code', async () => {
+  const b = extBridgeOrError();
+  if (!b) return { ok: false, error: '浏览器扩展桥未初始化' };
+  try {
+    if (!b.status().running) return { ok: false, error: '请先开启本地接收' };
+    return b.createPairCode();
+  } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+});
+safeHandle('jc:ext-revoke', async () => {
+  const b = extBridgeOrError();
+  if (!b) return { ok: false, error: '浏览器扩展桥未初始化' };
+  try { return b.revokeToken(); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+});
+safeHandle('jc:ext-inbox', async () => {
+  const b = extBridgeOrError();
+  if (!b) return { ok: false, error: '浏览器扩展桥未初始化', items: [] };
+  try { return b.listInbox(); } catch (e) { return { ok: false, error: String((e && e.message) || e), items: [] }; }
+});
+safeHandle('jc:ext-inbox-ack', async (_event, ids) => {
+  const b = extBridgeOrError();
+  if (!b) return { ok: false, error: '浏览器扩展桥未初始化' };
+  try { return b.ackInbox(ids); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+});
+safeHandle('jc:ext-inbox-remove', async (_event, id) => {
+  const b = extBridgeOrError();
+  if (!b) return { ok: false, error: '浏览器扩展桥未初始化' };
+  try { return b.removeInbox(id); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+});
+safeHandle('jc:ext-sync-reply', async (event, id, result) => {
+  const request = pendingExtSync.get(id);
+  if (!request || event.sender !== mainWindow?.webContents) return { ok: false, error: 'no_pending_sync' };
+  clearTimeout(request.timer);
+  pendingExtSync.delete(id);
+  request.resolve(result);
+  return { ok: true };
+});
+safeHandle('jc:ext-match-reply', async (_event, id, result) => {
+  const pending = pendingExtMatches.get(String(id || ''));
+  if (!pending) return { ok: false, error: 'no_pending_match' };
+  clearTimeout(pending.timer);
+  pendingExtMatches.delete(String(id || ''));
+  pending.resolve(result && typeof result === 'object' ? result : null);
+  return { ok: true };
+});
+safeHandle('jc:ext-inbox-clear', async () => {
+  const b = extBridgeOrError();
+  if (!b) return { ok: false, error: '浏览器扩展桥未初始化' };
+  try { return b.clearInbox(); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+});
+
 // ===== 模拟面试：会话文件仓储（主进程持有；渲染层只经 IPC 读写，不接受任意路径）=====
 // 与 localStorage 备份体系完全解耦：面试记录是「用户产出内容」，每次变更即写文件。
 safeHandle('jc:mock-interview-list', async () => mockInterviewRepo.list());
@@ -2786,6 +2889,68 @@ safeHandle('jc:mock-interview-tts-clear-cache', async () => {
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
   }
+});
+
+// ===== 本地向量模型（B1 工作台语义搜索 / 找相似 + B2 面试题库混合召回）=====
+// 向量包按需下载（约 23MB，sha256 校验），索引在 <vector>/index/<modelId>/ 增量构建；
+// 未安装/运行时异常时所有入口静默回退到关键词（调用方拿 code:'not_installed' 自行降级）。
+vectorService.setProgressHandler((p) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try { mainWindow.webContents.send('jc:vector-progress', p); } catch { /* 窗口已关 */ }
+  }
+});
+
+safeHandle('jc:vector-status', async () => {
+  try {
+    return await vectorService.status();
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+});
+
+safeHandle('jc:vector-install', async (_event, opts) => {
+  try {
+    let sourceDir = '';
+    if (opts && opts.sourceDir) sourceDir = String(opts.sourceDir);
+    else if (opts && opts.local) {
+      // 离线/网络受限场景：从本地目录安装（目录里要有 model_quantized.onnx 与 vocab.txt）
+      const pickOpts = {
+        title: '选择本地向量模型目录（含 model_quantized.onnx 与 vocab.txt）',
+        properties: ['openDirectory'],
+      };
+      const picked = mainWindow ? await dialog.showOpenDialog(mainWindow, pickOpts) : await dialog.showOpenDialog(pickOpts);
+      if (picked.canceled || !picked.filePaths || !picked.filePaths.length) return { ok: false, canceled: true, error: '已取消' };
+      sourceDir = picked.filePaths[0];
+    }
+    return await vectorService.install({ sourceDir });
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+});
+
+safeHandle('jc:vector-cancel', async () => {
+  try { return vectorService.cancelInstall(); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+});
+
+safeHandle('jc:vector-remove', async () => {
+  try { return vectorService.remove(); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+});
+
+safeHandle('jc:vector-reset-index', async (_event, collection) => {
+  try { return vectorService.resetIndex(collection ? String(collection) : ''); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+});
+
+safeHandle('jc:vector-sync', async (_event, payload) => {
+  try { return await vectorService.sync(payload || {}); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+});
+
+safeHandle('jc:vector-search', async (_event, payload) => {
+  try { return await vectorService.search(payload || {}); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+});
+
+// 全量相似度（不截断 topK）：工作台「大致匹配度」三档分档用，渲染层只消费分档不展示分数
+safeHandle('jc:vector-rank', async (_event, payload) => {
+  try { return await vectorService.rank(payload || {}); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
 });
 
 // ===== 开机自启动（Windows 登录项）=====
@@ -3577,6 +3742,32 @@ app.whenReady().then(async () => {
     console.error('[control-bridge] 初始化失败：', e?.message || e);
   }
 
+  // ===== 浏览器扩展本地桥（A1 采集）=====
+  // 默认关闭（enabled=false 不监听端口）；用户在设置页显式开启后启动，监听 127.0.0.1。
+  // 只推送两类事件给渲染层：captured（新采集岗位）/ status-changed（状态变化）。
+  try {
+    extensionBridge = createExtensionBridge({
+      dir: app.getPath('userData'),
+      version: app.getVersion(),
+      onEvent: (name, payload) => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        try {
+          if (name === 'captured') mainWindow.webContents.send('jc:ext-captured', payload);
+          else if (name === 'status') mainWindow.webContents.send('jc:ext-status-changed', payload);
+        } catch {}
+      },
+      log: (level, msg) => dlog(level, msg),
+      // 侧栏「匹配参考」：回调渲染层复用 computeLocalMatch（只读计算，不产生任何投递动作）
+      analyze: (job) => requestExtensionRenderer('jc:ext-match-request', pendingExtMatches, { job }),
+      syncTracking: (items) => requestExtensionRenderer('jc:ext-sync-request', pendingExtSync, { items }),
+    });
+    const extSt = await extensionBridge.bootstrap();
+    console.log(`[extension-bridge] ${extSt.running ? `监听 127.0.0.1:${extSt.port}` : '未启用'}`);
+  } catch (e) {
+    console.error('[extension-bridge] 初始化失败：', e?.message || e);
+    extensionBridge = null;
+  }
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
   });
@@ -3622,8 +3813,12 @@ function stopBackgroundServices() {
   try { cloakLauncher.stop(); } catch {}
   // 关闭本地控制桥并清理信息文件（避免残留 stale 记录被 MCP 读到）
   if (controlBridge) { try { controlBridge.stop(); } catch {} controlBridge = null; }
+  // 关闭浏览器扩展本地桥（只停监听，不清令牌与采集箱）
+  if (extensionBridge) { try { extensionBridge.stop(); } catch {} }
   // 关闭语音运行时（utilityProcess）；模型常驻内存，不主动退出会留下子进程
   try { speechService.shutdown(); } catch {}
+  // 关闭向量推理 worker（worker_threads）；空闲时也会自动回收，退出时显式收口
+  try { vectorService.shutdown(); } catch {}
   // 释放复用的隐藏打印窗口（正常退出会销毁所有窗口，这里显式收口并清掉空闲定时器）
   try { destroyPrintWindow(); } catch {}
 }

@@ -1272,28 +1272,30 @@ function BrowserViewImpl({ defaultPlatform = 'boss', onNavigate, onJoinTask, onJ
           onChange={(ev) => updateActiveUrl(ev.target.value)}
           onPressEnter={() => activeTab && userNavigate(activeTab.url)}
           placeholder="输入网址后回车"
-          prefix={<span style={{ fontSize: 11, opacity: 0.6 }}>链接</span>}
+          aria-label="网页地址"
         />
         <Button size="small" type="primary" onClick={() => activeTab && userNavigate(activeTab.url)}>前往</Button>
-        <Tooltip title="把当前页面加入投递任务">
-          <Button
-            size="small"
-            icon={<PlusCircleOutlined />}
-            onClick={() => activeTab && onJoinTask?.({ url: activeTab.url, title: activeTab.title })}
-          >
-            加入任务
-          </Button>
-        </Tooltip>
-        <Tooltip title={autoAssist ? '点击暂停投递引擎' : '启动投递引擎，开始投递队列中的岗位'}>
-          <Button
-            size="small"
-            type={autoAssist ? 'primary' : 'default'}
-            icon={<ThunderboltOutlined />}
-            onClick={() => setAutoAssist(!autoAssist)}
-          >
-            {autoAssist ? '暂停投递' : '开始投递'}
-          </Button>
-        </Tooltip>
+        <div className="browser-bar__actions">
+          <Tooltip title="把当前页面加入投递任务">
+            <Button
+              size="small"
+              icon={<PlusCircleOutlined />}
+              onClick={() => activeTab && onJoinTask?.({ url: activeTab.url, title: activeTab.title })}
+            >
+              加入任务
+            </Button>
+          </Tooltip>
+          <Tooltip title={autoAssist ? '点击暂停投递引擎' : '启动投递引擎，开始投递队列中的岗位'}>
+            <Button
+              size="small"
+              type={autoAssist ? 'primary' : 'default'}
+              icon={<ThunderboltOutlined />}
+              onClick={() => setAutoAssist(!autoAssist)}
+            >
+              {autoAssist ? '暂停投递' : '开始投递'}
+            </Button>
+          </Tooltip>
+        </div>
       </div>
 
       {/* ===== webview 视口 ===== */}

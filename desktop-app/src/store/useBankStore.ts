@@ -17,10 +17,12 @@ import {
   type BankMeta,
   type BankQuestion,
   type BankDirection,
+  type BankCandidate,
   type Bm25Index,
   type IndexInput,
   type RecallResult,
 } from '@/lib/bossclaw/mockInterviewBank';
+import { bankQuestionVectorText, hashText, rrfFuse, vectorReady } from '@/lib/bossclaw/localVector';
 
 interface SerializedIndex {
   v: 1;
@@ -46,6 +48,11 @@ interface BankState {
   activeBankId: string | null;
   questions: Record<string, BankQuestion[]>;
   indexInfo: BankIndexInfo;
+  /**
+   * 向量召回状态：off = 未装包/不可用；syncing = 题库向量索引后台同步中；ready = 混合召回可用。
+   * 诚实标注：off / syncing 时召回就是纯 BM25（关键词），不写「语义」。
+   */
+  vectorMode: 'off' | 'syncing' | 'ready';
   loading: boolean;
   busy: string;
   error: string;
@@ -54,6 +61,8 @@ interface BankState {
   refreshBanks: () => Promise<void>;
   selectBank: (bankId: string) => Promise<void>;
   ensureIndex: (opts?: { force?: boolean }) => Promise<BankIndexInfo>;
+  /** 确保题库向量索引跟上当前启用的题库（后台增量；未装向量包时置 off，不报错） */
+  ensureVectors: () => Promise<void>;
   clearCache: () => Promise<void>;
 
   createBank: (name: string) => Promise<BankMeta | null>;
@@ -87,6 +96,9 @@ interface BankState {
 let indexCache: Bm25Index | null = null;
 let indexDocs = new Map<string, BankQuestion>();
 let building: Promise<BankIndexInfo> | null = null;
+// 向量索引侧的单飞状态：同名签名在途时复用同一个 Promise，避免重复建索引
+let bankVectorSyncing: Promise<void> | null = null;
+let bankVectorSyncingSig = '';
 
 function serialize(index: Bm25Index): string {
   const data: SerializedIndex = {
@@ -137,6 +149,7 @@ export const useBankStore = create<BankState>()((set, get) => ({
   activeBankId: null,
   questions: {},
   indexInfo: { fingerprint: '', count: 0, buildMs: 0, source: 'none', builtAt: 0 },
+  vectorMode: 'off',
   loading: false,
   busy: '',
   error: '',
@@ -227,6 +240,8 @@ export const useBankStore = create<BankState>()((set, get) => ({
           builtAt: Date.now(),
         };
         set({ indexInfo: info, busy: '' });
+        // 装了向量包就在后台把题库向量索引补齐（不阻塞 BM25 召回；全量内置库约 1–2 分钟）
+        void get().ensureVectors().catch(() => undefined);
 
         // 落盘只在现场重建时做；命中缓存当然不用再写
         if (sourceInfo === 'built' && inputs.length > 0) {
@@ -241,6 +256,61 @@ export const useBankStore = create<BankState>()((set, get) => ({
       }
     })();
     return building;
+  },
+
+  ensureVectors: async () => {
+    const index = indexCache;
+    if (!index || !index.docs.length) {
+      set((s) => (s.vectorMode === 'off' ? s : { vectorMode: 'off' }));
+      return;
+    }
+    // 仅对当前 index 里的启用题库题目同步（禁用/删除的题库不进向量集合）
+    const items = index.docs.map((q, i) => {
+      const text = bankQuestionVectorText(q.text);
+      return { id: q.id, hash: hashText(text), text, bankId: index.bankIds[i] };
+    });
+    const sig = hashText(items.map((it) => `${it.id}:${it.hash}`).join('\n'));
+    if (bankVectorSyncing) {
+      // 同一批内容正在同步：复用；不同内容（题库变动）时等本轮结束由调用方下次重试
+      if (bankVectorSyncingSig === sig) return bankVectorSyncing;
+      return;
+    }
+    const st = await electronApi.vector.status();
+    if (!vectorReady(st)) {
+      set((s) => (s.vectorMode === 'off' ? s : { vectorMode: 'off' }));
+      return;
+    }
+    set((s) => (s.vectorMode === 'syncing' ? s : { vectorMode: 'syncing' }));
+    const plan = await electronApi.vector.sync({
+      collection: 'bank',
+      plan: true,
+      items: items.map(({ id, hash }) => ({ id, hash })),
+    });
+    if (!plan.ok) {
+      set({ vectorMode: 'off' });
+      return;
+    }
+    const missing = new Set(plan.missing || []);
+    if (!plan.stale && missing.size === 0) {
+      set({ vectorMode: 'ready' });
+      return;
+    }
+    const full = items.map((it) => (plan.stale || missing.has(it.id) ? { id: it.id, hash: it.hash, text: it.text } : { id: it.id, hash: it.hash }));
+    bankVectorSyncingSig = sig;
+    const run = (async () => {
+      try {
+        const r = await electronApi.vector.sync({ collection: 'bank', items: full });
+        if (r.ok) set({ vectorMode: 'ready' });
+        else set({ vectorMode: 'off' });
+      } catch {
+        set({ vectorMode: 'off' });
+      } finally {
+        bankVectorSyncing = null;
+        bankVectorSyncingSig = '';
+      }
+    })();
+    bankVectorSyncing = run;
+    return run;
   },
 
   clearCache: async () => {
@@ -374,28 +444,88 @@ export const useBankStore = create<BankState>()((set, get) => ({
   recall: async (opts) => {
     const info = await get().ensureIndex();
     if (!indexCache || !info.count) return null;
+    if (get().vectorMode !== 'ready') void get().ensureVectors().catch(() => undefined);
     const query = buildRecallQuery(opts);
     const enabledIds = get().banks.filter((b) => b.enabled).map((b) => b.id);
-    const result = runRecall(indexCache, {
+    const topK = Math.max(1, Math.min(50, Number(opts.topK) || 20));
+    const base = runRecall(indexCache, {
       queryText: query,
-      topK: opts.topK ?? 20,
+      topK,
       directions: opts.directions,
       difficulty: opts.difficulty ?? null,
       excludeIds: opts.excludeIds,
       enabledBankIds: enabledIds,
     });
-    return result;
+    // 混合召回（B2）：BM25 名次 + 向量名次做 RRF（k=60），只改名次不改题面；向量不可用/索引未就绪 → 纯 BM25。
+    if (get().vectorMode !== 'ready' || !indexCache) return { ...base, mode: 'bm25' as const };
+    try {
+      const enabledSet = new Set(enabledIds);
+      const excludeSet = opts.excludeIds instanceof Set ? opts.excludeIds : new Set(opts.excludeIds || []);
+      const wantDirs: BankDirection[] = (opts.directions || []).filter((d) => d !== 'general');
+      const wantDiff = opts.difficulty || null;
+      const candIds: string[] = [];
+      for (let i = 0; i < indexCache.docs.length; i += 1) {
+        const q = indexCache.docs[i];
+        if (excludeSet.has(q.id) || !enabledSet.has(indexCache.bankIds[i])) continue;
+        // 与 BM25 同口径的软过滤：BM25 触发过放宽（relaxed）时向量侧也不再加方向/难度限制
+        if (!base.relaxed) {
+          if (wantDirs.length) {
+            const hit = q.directions.includes('general') || q.directions.some((d) => wantDirs.includes(d));
+            if (!hit) continue;
+          }
+          if (wantDiff && q.difficulty !== wantDiff) continue;
+        }
+        candIds.push(q.id);
+      }
+      if (!candIds.length) return { ...base, mode: 'bm25' as const };
+      const v = await electronApi.vector.search({
+        collection: 'bank',
+        query,
+        candidateIds: candIds,
+        topK: Math.max(20, topK * 2),
+      });
+      if (!v.ok || !v.hits.length) {
+        if (v.code === 'not_installed' || v.code === 'runtime_missing') set({ vectorMode: 'off' });
+        return { ...base, mode: 'bm25' as const };
+      }
+      const fused = rrfFuse([base.candidates.map((c) => c.id), v.hits.map((h) => h.id)], 60).slice(0, topK);
+      const idxById = new Map<string, number>();
+      indexCache.docs.forEach((q, i) => idxById.set(q.id, i));
+      const candidates: BankCandidate[] = [];
+      for (const f of fused) {
+        const i = idxById.get(f.id);
+        if (i == null) continue;
+        const q = indexCache.docs[i];
+        candidates.push({
+          id: q.id,
+          bankId: indexCache.bankIds[i],
+          text: q.text,
+          directions: q.directions,
+          difficulty: q.difficulty,
+          category: q.category,
+          tags: q.tags,
+          keyPointCount: (q.keyPoints || []).length,
+        });
+      }
+      if (!candidates.length) return { ...base, mode: 'bm25' as const };
+      return { ...base, candidates, mode: 'hybrid' as const, vectorHits: v.hits.length };
+    } catch {
+      return { ...base, mode: 'bm25' as const };
+    }
   },
 
   reset: () => {
     indexCache = null;
     indexDocs = new Map();
     building = null;
+    bankVectorSyncing = null;
+    bankVectorSyncingSig = '';
     set({
       banks: [],
       activeBankId: null,
       questions: {},
       indexInfo: { fingerprint: '', count: 0, buildMs: 0, source: 'none', builtAt: 0 },
+      vectorMode: 'off',
       error: '',
       notice: '',
     });

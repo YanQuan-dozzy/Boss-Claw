@@ -27,6 +27,7 @@
 //   - 交叉视图（按平台 / 按方向 CrossTable）
 //   - 公司 Top / 城市 Top / 任务概览 / 状态汇总
 
+import PageHeader from '@/components/PageHeader';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Card, Dropdown, Progress, Segmented, Space, Tag, Tooltip, Typography, message } from 'antd';
 import {
@@ -431,10 +432,10 @@ export default function Stats() {
 
   /* ---------- 指标卡 ---------- */
   const overviewCards = [
-    { icon: <TeamOutlined />, cls: 'teal', title: '岗位总数', value: snapshot.total, note: '范围内已记录岗位', badge: '记录' },
+    { icon: <TeamOutlined />, cls: 'teal', title: '岗位总数', value: snapshot.total },
     {
       icon: <CheckCircleFilled />, cls: 'green', title: '已投递', value: snapshot.sent,
-      note: '投递成功', pctText: `${pct(snapshot.sent, snapshot.total)}%`,
+      pctText: `${pct(snapshot.sent, snapshot.total)}%`,
     },
     {
       icon: <ClockCircleOutlined />, cls: 'blue', title: '待处理', value: snapshot.waiting,
@@ -442,13 +443,13 @@ export default function Stats() {
     },
     {
       icon: <CloseCircleFilled />, cls: 'red', title: '失败', value: snapshot.failed,
-      note: '可重试或忽略', pctText: `${pct(snapshot.failed, snapshot.total)}%`,
+      pctText: `${pct(snapshot.failed, snapshot.total)}%`,
     },
     {
       icon: <StopOutlined />, cls: 'orange', title: '跳过 / 忽略', value: snapshot.skippedIgnored,
-      note: '未投递岗位', pctText: `${pct(snapshot.skippedIgnored, snapshot.total)}%`,
+      pctText: `${pct(snapshot.skippedIgnored, snapshot.total)}%`,
     },
-    { icon: <AimOutlined />, cls: 'purple', title: '已确认方向', value: snapshot.directionCount, note: '投递方向模板', badge: '模板' },
+    { icon: <AimOutlined />, cls: 'purple', title: '已确认方向', value: snapshot.directionCount },
   ];
 
   const empty = pending.length === 0 && taskRuns.length === 0;
@@ -465,49 +466,34 @@ export default function Stats() {
 
   return (
     <div className="page stats-page">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">
-            <BarChartOutlined className="page-title-icon" />数据统计
-          </h1>
-          <p className="page-sub">
-            基于本地任务与岗位记录实时聚合，无需联网。岗位指标按「加入时间」落在所选范围内统计；
-            趋势「已投递」按投递成功时间归桶。每次导出都会弹出系统保存对话框，由你选择保存位置。
-          </p>
-        </div>
-        <div className="page-head-extra stats-head-extra">
-          <Segmented
-            value={range}
-            onChange={(v) => setRange(v as StatsRangeKey)}
-            options={STATS_RANGES.map((r) => ({ label: r.label, value: r.key }))}
-          />
-          <Dropdown
-            menu={exportMenu}
-            trigger={['click']}
-            placement="bottomRight"
-            open={exportOpen}
-            onOpenChange={setExportOpen}
-          >
-            <Button type="primary" icon={<DownloadOutlined />} loading={Boolean(exporting)}>
-              导出 <ChevronDown open={exportOpen} size={11} style={{ marginLeft: 4 }} />
-            </Button>
-          </Dropdown>
-        </div>
-      </div>
+      <PageHeader icon={<BarChartOutlined />} title="数据统计">
+        <Tooltip title="岗位按加入时间统计，投递趋势按成功投递时间统计。">
+          <QuestionCircleOutlined tabIndex={0} aria-label="统计口径" className="stats-help-icon" />
+        </Tooltip>
+        <Segmented
+          value={range}
+          onChange={(v) => setRange(v as StatsRangeKey)}
+          options={STATS_RANGES.map((r) => ({ label: r.label, value: r.key }))}
+        />
+        <Dropdown
+          menu={exportMenu}
+          trigger={['click']}
+          placement="bottomRight"
+          open={exportOpen}
+          onOpenChange={setExportOpen}
+        >
+          <Button type="primary" icon={<DownloadOutlined />} loading={Boolean(exporting)}>
+            导出 <ChevronDown open={exportOpen} size={11} style={{ marginLeft: 4 }} />
+          </Button>
+        </Dropdown>
+      </PageHeader>
 
       {empty ? (
         <Card>
           <div className="stats-empty">
             <div className="stats-empty-icon"><BarChartOutlined /></div>
-            <h2 className="stats-empty-title">还没有可统计的数据</h2>
-            <p className="stats-empty-desc">
-              统计页只读取本地记录，不联网也不会上传。走完下面三步，指标、趋势与交叉视图会自动出现。
-            </p>
-            <ol className="stats-empty-steps">
-              <li><b>配置投递方向</b><span>在「投递方向」确认关键词与城市，让筛选有依据</span></li>
-              <li><b>采集岗位</b><span>在「工作台」用内置浏览器打开岗位并加入队列</span></li>
-              <li><b>确认并投递</b><span>在「任务进度」确认后由安全引擎执行投递</span></li>
-            </ol>
+            <h2 className="stats-empty-title">暂无统计数据</h2>
+            <p className="stats-empty-desc">采集岗位后即可查看统计。</p>
             <div className="stats-empty-actions">
               <Button type="primary" icon={<ArrowRightOutlined />} onClick={() => setRoute('workbench')}>
                 前往工作台
@@ -526,16 +512,20 @@ export default function Stats() {
                 <div className="stat-card-content">
                   <div className="stat-card-header">
                     <div className={'stat-icon ' + c.cls}>{c.icon}</div>
-                    {c.pctText ? (
+                    {c.pctText && (
                       <span className={`stat-badge ${c.cls}`}>{c.pctText}</span>
-                    ) : c.badge ? (
-                      <span className={`stat-badge ${c.cls}`}>{c.badge}</span>
-                    ) : null}
+                    )}
                   </div>
                   <div className="stat-body">
-                    <div className="stat-title">{c.title}</div>
+                    <div className="stat-title">
+                      {c.title}
+                      {c.note && (
+                        <Tooltip title={c.note}>
+                          <QuestionCircleOutlined className="stats-help-icon" tabIndex={0} aria-label={c.note} />
+                        </Tooltip>
+                      )}
+                    </div>
                     <div className="stat-value">{c.value}</div>
-                    <div className="stat-note" title={c.note}>{c.note}</div>
                   </div>
                 </div>
               </div>

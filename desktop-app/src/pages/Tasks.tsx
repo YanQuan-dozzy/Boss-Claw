@@ -6,6 +6,7 @@
  * - 岗位记录列表（taskJobs 记录：优先序、目标 HR、附件水印、已投递/失败处理等）
  * - 岗位详情预览（选中岗位的目标 HR/附件/打招呼语编辑等，视文件内实现）
  */
+import PageHeader from '@/components/PageHeader';
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Card, Checkbox, DatePicker, Input, Modal, Progress, Segmented, Select, Space, Tag, Tooltip, Typography, message } from 'antd';
 import dayjs from 'dayjs';
@@ -27,6 +28,7 @@ import {
   CalendarOutlined,
 } from '@ant-design/icons';
 import { useDataStore } from '@/store/useDataStore';
+import { isExternalPending } from '@/lib/bossclaw/extensionCapture';
 import { useRuntimeLogsStore } from '@/store/useRuntimeLogsStore';
 import { useAppStore } from '@/store/useAppStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
@@ -221,7 +223,7 @@ export default function Tasks() {
       rerankPending(pending, config).filter((p) => {
         if (cityFilter !== 'all' && !String(p.job?.location || '').includes(cityFilter)) return false;
         if (onlyStarred && !p.starred) return false;
-        if (filter !== 'all') return p.status === filter;
+        if (filter !== 'all') return p.status === filter && !(filter === 'pending' && p.externalAppliedAt);
         // 「全部」只展示尚未投递的岗位（与工作台同口径）：sent 是终态，混进总览会让列表越用越长。
         // 已投递记录完整保留，可通过「已投递」筛选单独查看、逐条删除或一次清理。
         if (p.status === 'sent') return false;
@@ -234,7 +236,7 @@ export default function Tasks() {
     const active = pending.filter((p) => p.status !== 'sent');
     return {
       all: showIgnored ? active.length : active.filter((p) => !isHiddenStatus(p.status)).length,
-      pending: pending.filter((p) => p.status === 'pending').length,
+      pending: pending.filter((p) => p.status === 'pending' && !p.externalAppliedAt).length,
       approved: pending.filter((p) => p.status === 'approved').length,
       approved_queue: pending.filter((p) => p.status === 'approved_queue').length,
       sent: pending.filter((p) => p.status === 'sent').length,
@@ -500,17 +502,9 @@ export default function Tasks() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">
-            <ProfileOutlined className="page-title-icon" />任务进度
-          </h1>
-          <p className="page-sub">按「投递方向」模板管理任务执行进度；岗位记录支持重试、跳过、忽略与批准投递。</p>
-        </div>
-        <div className="page-head-extra">
-          <Button type="primary" className="btn-uniform" icon={<RocketOutlined />} onClick={() => setRoute('workbench')}>去工作台</Button>
-        </div>
-      </div>
+      <PageHeader icon={<ProfileOutlined />} title="任务进度">
+        <Button type="primary" className="btn-uniform" icon={<RocketOutlined />} onClick={() => setRoute('workbench')}>去工作台</Button>
+      </PageHeader>
 
       {/* 即将面试（7 天内）：面试时间一录进来就有落点，不用自己记日历 */}
       {upcoming.length > 0 && (
@@ -555,7 +549,6 @@ export default function Tasks() {
         style={{ marginBottom: 16 }}
         extra={
           <Space size={10} wrap>
-            <Text type="secondary" style={{ fontSize: 12 }}>采集任务自动生成 · 投递任务基于已确认的投递方向</Text>
             <Checkbox
               checked={allRunsChecked}
               disabled={!selectableRuns.length}
@@ -578,8 +571,7 @@ export default function Tasks() {
         {taskRuns.length === 0 ? (
           <EmptyState
             title="尚未创建任务"
-            description="到「工作台」点「搜索采集」（自动按每个搜索组合生成采集任务）或「新建任务」（基于已确认的投递方向）"
-            action={<Button type="primary" icon={<RocketOutlined />} onClick={() => setRoute('workbench')}>去工作台</Button>}
+            description="在工作台搜索采集，或在首页新建投递任务。"
           />
         ) : (
           <div className="task-list-scrollable">
@@ -696,7 +688,7 @@ export default function Tasks() {
       {filter === 'sent' && (
         <div className="delivered-cleanup-bar">
           <span className="delivered-cleanup-bar__text">
-            共 {counts.sent} 个已投递岗位记录；可逐条删除，也可一次清理全部。
+            已投递 {counts.sent} 个岗位
           </span>
           <Button size="small" danger type="text" icon={<DeleteOutlined />} onClick={onClearSent} disabled={!counts.sent}>
             清理已投递
@@ -710,16 +702,14 @@ export default function Tasks() {
           <EmptyState
             title="暂无岗位记录"
             description={
-              pending.length === 0
-                ? '请到「工作台」采集岗位或手动加入任务'
-                : '当前筛选条件下没有匹配记录，可调整筛选或勾选「显示已忽略/已跳过」'
+              pending.length > 0 && '请调整筛选条件，或勾选「显示已忽略 / 已跳过」。'
             }
           />
         </Card>
       ) : (
         list.map((p: PendingItem) => {
           const meta = pendingStatusMeta(p.status, p.job?.platform);
-          const st = STATUS_COLOR[p.status] || { color: 'default', label: p.status };
+          const st = p.externalAppliedAt ? { color: 'green', label: '外部已投' } : STATUS_COLOR[p.status] || { color: 'default', label: p.status };
           const chip = scoreChip(p.analysis?.score);
           // 评分来源口径（对齐 JobAssistant 的「AI 分 / 本地分」）：AI 计算优先，
           // 仅当分析明确标记 scoreSource='local'（AI 未参与）时才提示「本地确定性计算」。
@@ -989,7 +979,7 @@ export default function Tasks() {
                       </Button>
                     </Tooltip>
                   )}
-                  {canSkipStatus(p.status) && (
+                  {canSkipStatus(p.status) && !isExternalPending(p) && (
                     <Tooltip title={JOB_ACTION_TIPS.skip}>
                       <Button size="small" className="task-ghost-btn" icon={<ForwardOutlined />} onClick={() => onSkip(p.id)} disabled={isTerminalForActions(p.status)}>
                         跳过
@@ -1006,7 +996,9 @@ export default function Tasks() {
                   )}
                 </div>
                 <div className="task-actions-right">
-                  {p.status === 'pending' ? (
+                  {isExternalPending(p) ? (
+                    <span className="task-status-hint">扩展采集 · 在工作台管理申请与跟进</span>
+                  ) : p.status === 'pending' ? (
                     <Button size="small" type="primary" className="task-approve-btn" icon={<CheckCircleFilled />} onClick={() => onApprove(p.id)}>
                       批准投递
                     </Button>

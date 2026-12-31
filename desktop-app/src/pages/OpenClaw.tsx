@@ -7,6 +7,7 @@
  * - 求职日报（report 文本卡）
  * - 桥接日志（logs 卡，可刷新）
  */
+import PageHeader from '@/components/PageHeader';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Card, Space, Tag, Typography, message, Spin, Tooltip } from 'antd';
 import { ApiOutlined, PlayCircleOutlined, PauseCircleOutlined, StopOutlined, FileTextOutlined, UploadOutlined, CloseCircleFilled } from '@ant-design/icons';
@@ -129,23 +130,11 @@ export default function OpenClaw() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">
-            <ApiOutlined className="page-title-icon" />OpenClaw 本地桥接
-          </h1>
-          <p className="page-sub">
-            可选的本地执行与恢复中心：OCR 解析扫描版 PDF、生成本地求职日报、保存/恢复任务状态、控制自动辅助。普通岗位分析不强制安装。
-          </p>
-        </div>
-        <div className="page-head-extra">
-          {status?.ok ? <Tag color="green">已连接</Tag> : <Tag color="red">未连接</Tag>}
-        </div>
-      </div>
+      <PageHeader icon={<ApiOutlined />} title="OpenClaw 本地桥接">
+        {status?.ok ? <Tag color="green">已连接</Tag> : <Tag color="red">未连接</Tag>}
+      </PageHeader>
 
-      {/* 审查 #112：原 `className="mb-12"` 是死类（index.css 从未定义 → 静默无间距效果）。
-          本页其余间距/字号一律走内联 style，此处保持一致显式写出。 */}
-      <Card size="small" style={{ marginBottom: 12 }}>
+      <Card size="small" style={{ marginBottom: 16 }}>
         <Space wrap>
           <Button icon={<ApiOutlined />} onClick={refresh} loading={loading}>刷新状态</Button>
           <Button type="primary" icon={<PlayCircleOutlined />} onClick={() => control('start')}>启动</Button>
@@ -155,13 +144,12 @@ export default function OpenClaw() {
           <Button onClick={loadLogs}>查看日志</Button>
         </Space>
         <Paragraph type="secondary" style={{ margin: '10px 0 0', fontSize: 12 }}>
-          「暂停 / 停止」会同时停住 BossClaw 的自动投递引擎（桥只记录状态，不执行投递）；日报与日志统计的是
-          BossClaw 上报的真实投递 / 采集事件，桥未启动时不记录，不影响主流程。
+          暂停或停止桥接会同时停止自动投递。未启用桥接时不记录日报和日志。
         </Paragraph>
       </Card>
 
       {status && status.ok && (
-        <Card size="small" title="桥接状态" style={{ marginBottom: 12 }}>
+        <Card size="small" title="桥接状态" style={{ marginBottom: 16 }}>
           <div className="bridge-meta">
             <div className="bm-cell"><div className="bm-label">版本</div><div className="bm-value">{status.version}</div></div>
             <div className="bm-cell"><div className="bm-label">运行中</div><div className="bm-value">{String(status.running)}</div></div>
@@ -173,7 +161,7 @@ export default function OpenClaw() {
         </Card>
       )}
 
-      <Card size="small" title="扫描版 PDF / 特殊字体 OCR" style={{ marginBottom: 12 }}>
+      <Card size="small" title="扫描版 PDF / 特殊字体 OCR" style={{ marginBottom: 16 }}>
         <div className="ocr-row">
           <input
             ref={fileInputRef}
@@ -220,13 +208,13 @@ export default function OpenClaw() {
       </Card>
 
       {report && (
-        <Card size="small" title="求职日报" style={{ marginBottom: 12 }}>
+        <Card size="small" title="求职日报" style={{ marginBottom: 16 }}>
           <pre style={{ whiteSpace: 'pre-wrap', maxHeight: 300, overflow: 'auto' }}>{report}</pre>
         </Card>
       )}
 
       {logs && (
-        <Card size="small" title="桥接日志" extra={<Button size="small" onClick={loadLogs}>刷新</Button>} style={{ marginBottom: 12 }}>
+        <Card size="small" title="桥接日志" extra={<Button size="small" onClick={loadLogs}>刷新</Button>} style={{ marginBottom: 16 }}>
           <div style={{ maxHeight: 320, overflow: 'auto', fontSize: 12, fontFamily: 'Consolas, monospace' }}>
             {(logs.events || []).length === 0 && (logs.commands || []).length === 0 ? (
               <Text type="secondary">暂无日志记录</Text>

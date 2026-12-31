@@ -1,0 +1,21 @@
+.ext-tracking {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 12px;
+  padding: 12px;
+  background: var(--hover-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 12px;
+}
+.ext-tracking-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ext-tracking-row strong { font-weight: 500; }
+.ext-tracking-row .ant-select { width: 100px; }
+.ext-tracking-row input[type=date] { width: 140px; color-scheme: light dark; }
+.ext-tracking-row .ant-btn-link { padding-inline: 0; }
+.ext-tracking-row .ant-tag { margin: 0; }
+.ext-tracking-row textarea.ant-input { flex: 1 1 160px; font-size: 12px; }
+.ext-tracking small { color: var(--fg-subtle); font-size: 11px; }
+.ext-tracking summary { cursor: pointer; }
+.ext-tracking ol { list-style: none; max-height: 210px; overflow-y: auto; margin: 8px 0 0; padding: 0; }
+.ext-tracking li { border-left: 2px solid var(--border); padding-left: 9px; margin-bottom: 7px; white-space: pre-wrap; overflow-wrap: anywhere; }

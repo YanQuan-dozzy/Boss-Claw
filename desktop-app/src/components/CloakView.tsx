@@ -602,24 +602,26 @@ export default function CloakView(props: Props) {
           value={activeTab?.url || ''}
           onChange={(ev) => updateActiveUrl(ev.target.value)}
           onPressEnter={() => activeTab && navigate(activeTab.url)}
-          placeholder="输入网址后回车（首次回车会拉起隐身引擎）"
-          prefix={<span style={{ fontSize: 11, opacity: 0.6 }}>链接</span>}
+          placeholder="输入网址后回车"
+          aria-label="网页地址"
         />
         <Button size="small" type="primary" onClick={() => activeTab && navigate(activeTab.url)}>前往</Button>
-        <Tooltip title="把当前页面加入投递任务">
-          <Button size="small" icon={<PlusCircleOutlined />} onClick={() => activeTab && onJoinTask?.({ url: activeTab.url, title: activeTab.title })}>加入任务</Button>
-        </Tooltip>
-        <Tooltip title={autoAssist ? '点击暂停投递引擎' : '启动投递引擎，开始投递队列中的岗位'}>
-          <Button size="small" type={autoAssist ? 'primary' : 'default'} icon={<ThunderboltOutlined />} onClick={() => setAutoAssist(!autoAssist)}>
-            {autoAssist ? '暂停投递' : '开始投递'}
-          </Button>
-        </Tooltip>
-        <Tooltip title={engineStatusTip}>
-          <Tag color={engineStatusColor} style={{ margin: 0 }}>{engineStatusLabel}</Tag>
-        </Tooltip>
-        {!engine.ready && !starting && (
-          <Button size="small" type="link" onClick={retryStart}>启动引擎</Button>
-        )}
+        <div className="browser-bar__actions">
+          <Tooltip title="把当前页面加入投递任务">
+            <Button size="small" icon={<PlusCircleOutlined />} onClick={() => activeTab && onJoinTask?.({ url: activeTab.url, title: activeTab.title })}>加入任务</Button>
+          </Tooltip>
+          <Tooltip title={autoAssist ? '点击暂停投递引擎' : '启动投递引擎，开始投递队列中的岗位'}>
+            <Button size="small" type={autoAssist ? 'primary' : 'default'} icon={<ThunderboltOutlined />} onClick={() => setAutoAssist(!autoAssist)}>
+              {autoAssist ? '暂停投递' : '开始投递'}
+            </Button>
+          </Tooltip>
+          <Tooltip title={engineStatusTip}>
+            <Tag color={engineStatusColor} style={{ margin: 0 }}>{engineStatusLabel}</Tag>
+          </Tooltip>
+          {!engine.ready && !starting && (
+            <Button size="small" type="link" onClick={retryStart}>启动引擎</Button>
+          )}
+        </div>
       </div>
 
       {/* 事件流面板：ready=true 时显示历史事件；ready=false 时显示引导卡（不再只是 plain 英文） */}
@@ -638,7 +640,7 @@ export default function CloakView(props: Props) {
                   ? '首次启动将下载隐身 Chromium 二进制（约 200MB）并校验签名，请稍候…'
                   : engine.lastError
                   ? `错误：${engine.lastError}。可点击下方「启动引擎」重新拉起。`
-                  : '点击「刷新」「新建标签页」或在地址栏按回车，都会自动拉起隐身引擎。'}
+                  : '刷新或访问网址时自动启动。'}
               </div>
             </div>
             <Space>

@@ -67,7 +67,22 @@ import { checkJobNature } from '@/lib/bossclaw/jobNatureFilter';
 import { detectWorkSchedule } from '@/lib/bossclaw/workSchedule';
 import { buildSearchQueue, type SearchQueueItem } from '@/lib/bossclaw/searchUrl';
 // 工作台搜索 / 组合筛选 / 排序（纯函数层，回归见 workbench-filter-regression.mjs）
-import { filterJobs, sortJobs, cityOptions, WB_SORT_OPTIONS, type WbSortKey } from '@/lib/bossclaw/workbenchFilter';
+import { filterJobs, sortJobs, cityOptions, WB_SORT_OPTIONS, type WbSortKey, type WbFilter } from '@/lib/bossclaw/workbenchFilter';
+// 本地向量语义搜索 / 找相似（可选包；未装包或运行时不可用时静默回落关键词）
+import {
+  vectorReady,
+  jobVectorText,
+  profileVectorText,
+  buildSemanticFitLevels,
+  SEMANTIC_FIT_LABELS,
+  type VectorStatus,
+  type SemanticFitLevel,
+} from '@/lib/bossclaw/localVector';
+import { ensureJobsVectors } from '@/lib/bossclaw/semanticSearch';
+import { today as trackingDay } from '@/lib/bossclaw/defaults';
+import { ExternalTracking } from '@/components/ExternalTracking';
+import { isExternalPending } from '@/lib/bossclaw/extensionCapture';
+import { electronApi } from '@/lib/electronApi';
 import { buildPlatformSearchQueue, bossCriteriaFromQueueItem, describePlatformCriteria, type PlatformSearchQueueItem } from '@/lib/bossclaw/platformUrls';
 import { collectFaultScope, platformEnabled, platformLabel, sortedEnabledPlatforms, PLATFORM_IDS, type JobPlatform } from '@/lib/bossclaw/platforms';
 import {
@@ -277,6 +292,7 @@ function pickGreetingForJob(job: JobMeta | undefined | null, greetings: string[]
 
 export default function Workbench() {
   const profile = useDataStore((s) => s.profile);
+  const resumeText = useDataStore((s) => s.resumeText);
   const pending = useDataStore((s) => s.pending);
   const addPendingItem = useDataStore((s) => s.addPendingItem);
   const updatePending = useDataStore((s) => s.updatePending);
@@ -320,11 +336,39 @@ export default function Workbench() {
   // 全部只做前端内存过滤（不查全库、不支持正则），所以条件变化必须能「一键还原」，
   // 否则用户筛完忘了，会以为岗位被清空了（筛选区右侧常驻「已筛选 N 条 · 清除」提示）。
   const [wbQuery, setWbQuery] = useState('');
-  const [wbPlatform, setWbPlatform] = useState<JobPlatform | 'all'>('all');
+  const [wbPlatform, setWbPlatform] = useState<NonNullable<WbFilter['platform']>>('all');
+  const [calendarDay, setCalendarDay] = useState(trackingDay);
+  useEffect(() => {
+    const timer = window.setInterval(() => setCalendarDay(trackingDay()), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [wbCity, setWbCity] = useState('');
   const [wbMinScore, setWbMinScore] = useState(0);
   const [onlyStarred, setOnlyStarred] = useState(false);
   const [sortKey, setSortKey] = useState<WbSortKey>('smart');
+  // ===== 本地向量：语义搜索开关 / 找相似弹窗 =====
+  const [vectorStatus, setVectorStatus] = useState<VectorStatus | null>(null);
+  const [semanticOn, setSemanticOn] = useState(false);
+  const [semanticBusy, setSemanticBusy] = useState(false);
+  const [semanticNotice, setSemanticNotice] = useState('');
+  const [semanticResult, setSemanticResult] = useState<{ query: string; ids: string[]; scores: Record<string, number> } | null>(null);
+  // 岗位大致匹配度（本地向量：简历/画像 ↔ 岗位 JD，三档不打分；profileText 作为签名防止切换画像后显示旧档位）
+  const [semanticFit, setSemanticFit] = useState<{ sig: string; levels: Record<string, SemanticFitLevel> } | null>(null);
+  const [similarTargetId, setSimilarTargetId] = useState<string | null>(null);
+  const [similarState, setSimilarState] = useState<{ loading: boolean; ids: string[]; error: string }>({ loading: false, ids: [], error: '' });
+  const vectorInstalled = vectorReady(vectorStatus);
+  const loadVectorStatus = useCallback(async () => {
+    try {
+      const st = await electronApi.vector.status();
+      setVectorStatus(st);
+    } catch { /* 忽略：状态未知时按钮按未安装处理 */ }
+  }, []);
+  useEffect(() => {
+    void loadVectorStatus();
+    const onFocus = () => { void loadVectorStatus(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [loadVectorStatus]);
   // 多选：切 Tab / 换筛选时清空（跨 Tab 保留选择会让「确认」误伤看不见的岗位）
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   // 备注输入的就地草稿：受控输入 + 失焦才落盘，避免每次按键都写一遍队列（上千条时会卡）
@@ -836,6 +880,11 @@ export default function Workbench() {
   const onApprove = (id: string, greeting?: string) => {
     const latestPending = useDataStore.getState().pending;
     const target = latestPending.find((p) => p.id === id);
+    // 外部采集岗位（浏览器扩展 A1）：可匹配/定制简历/面试，但永不进入站内投递或自动沟通队列
+    if (isExternalPending(target)) {
+      message.warning('外部采集岗位不支持站内投递，请点击「去原网站申请」到原网站手动投递');
+      return;
+    }
     let finalGreeting = String(greeting ?? target?.deliveryGreeting ?? target?.analysis?.greeting ?? '').trim();
     if (!finalGreeting) {
       const fallback = pickGreetingForJob(target?.job, useDataStore.getState().greetings || []);
@@ -854,8 +903,8 @@ export default function Workbench() {
   };
 
   const onApproveAll = () => {
-    const waiting = pending.filter((p) => p.status === 'pending');
-    if (!waiting.length) { message.info('没有待确认的岗位'); return; }
+    const waiting = pending.filter((p) => p.status === 'pending' && !isExternalPending(p));
+    if (!waiting.length) { message.info('没有待确认的站内岗位（外部采集岗位不参与投递）'); return; }
     // M-39：高危批量动作前置二次确认（展示将处理的数量），避免误点一次性入队
     Modal.confirm({
       title: '批量确认全部「待确认」岗位？',
@@ -873,6 +922,7 @@ export default function Workbench() {
     const approvedIds = new Set(
       waiting
         .filter((p) => {
+          if (isExternalPending(p)) return false;
           const g = String(p.deliveryGreeting || p.analysis?.greeting || '').trim();
           if (!g) { noGreeting.push(p.job?.title || p.id); return false; }
           return true;
@@ -898,7 +948,7 @@ export default function Workbench() {
   };
 
   const onRejectAll = () => {
-    const waiting = pending.filter((p) => p.status === 'pending');
+    const waiting = pending.filter((p) => p.status === 'pending' && !p.externalAppliedAt);
     if (!waiting.length) { message.info('没有待确认的岗位'); return; }
     // M-39：批量忽略不可逆（岗位离开待确认），前置二次确认并展示数量
     Modal.confirm({
@@ -908,7 +958,8 @@ export default function Workbench() {
       okButtonProps: { danger: true },
       cancelText: '取消',
       onOk: () => {
-        setPending(pending.map((p) => (p.status === 'pending' ? { ...p, status: 'ignored' as const } : p)));
+        const ids = new Set(waiting.map(p => p.id));
+        setPending(useDataStore.getState().pending.map((p) => (ids.has(p.id) && p.status === 'pending' && !p.externalAppliedAt ? { ...p, status: 'ignored' as const } : p)));
         addLog('info', `已忽略 ${waiting.length} 个岗位`);
         recomputeStats();
       },
@@ -1091,7 +1142,7 @@ export default function Workbench() {
   const onOneClickDeliver = () => {
     if (cloakBlocksDelivery()) return;
     const { next, count } = promoteApprovedToQueue(pending, useSettingsStore.getState().config);
-    const queued = pending.filter((p) => p.status === 'approved_queue').length;
+    const queued = pending.filter((p) => p.status === 'approved_queue' && !isExternalPending(p)).length;
     if (!count && !queued) { message.info('队列里没有待投递的岗位'); return; }
     // M-39：一键投递会真实开启投递引擎（不可逆的外部副作用），前置二次确认并展示将处理的数量
     Modal.confirm({
@@ -2805,7 +2856,7 @@ export default function Workbench() {
     // 不再记忆「最近点击批准的那个」：原 preferIdRef 是单值 ref，连点多个批准只会记最后一个，
     // 反而让先批准的被无理由后置，属于伪优先级，已移除。
     const ranked = rerankPending(useDataStore.getState().pending, useSettingsStore.getState().config);
-    const candidate = ranked.find((p) => p.status === 'approved_queue' && !isDeliveryClaimed(p.id, p.job?.platform));
+    const candidate = ranked.find((p) => p.status === 'approved_queue' && !isExternalPending(p) && !isDeliveryClaimed(p.id, p.job?.platform));
     if (!candidate) {
       if (visualActiveRef.current || cfxActiveRef.current) return;
       if (useSettingsStore.getState().config.executionMode === 'auto' && !searchTriggered.current) {
@@ -3053,13 +3104,13 @@ export default function Workbench() {
   }, [pending, activeId, applyStage]);
 
   const deliveryQueuedCount = deliveryTasks.filter((t) => t.p.status === 'approved_queue' && t.p.id !== activeId).length;
-  const deliveryPendingCount = deliveryTasks.filter((t) => t.p.status === 'pending').length;
+  const deliveryPendingCount = deliveryTasks.filter((t) => t.p.status === 'pending' && !t.p.externalAppliedAt).length;
   const deliverySentCount = deliveryTasks.filter((t) => t.p.status === 'sent').length;
   const deliveryFailedCount = deliveryTasks.filter((t) => t.p.status === 'failed').length;
   const deliveryApprovedCount = pending.filter((p) => p.status === 'approved').length;
   // 「一键投递」可点条件 = 队列里还有可投递的岗位（「待投递」或已入队的「投递中」）。
   // 与右侧「开始投递」口径统一，避免批准即入队后本按钮长期置灰（详见 onOneClickDeliver 注释）。
-  const deliverableCount = pending.filter((p) => p.status === 'approved' || p.status === 'approved_queue').length;
+  const deliverableCount = pending.filter((p) => (p.status === 'approved' || p.status === 'approved_queue') && !isExternalPending(p)).length;
   const collecting = visualCollecting || cfxCollecting;
 
   // 采集任务概览（与「任务进度」页共用 taskRuns，用于卡片内联动展示）
@@ -3084,21 +3135,163 @@ export default function Workbench() {
   const activeAll = useMemo(() => rankedAll.filter((p) => p.status !== 'sent'), [rankedAll]);
   // 「全部」走 activeAll（排除 sent）；选具体标签时走全量 rankedAll，保证「已投递」标签能正常筛出内容。
   const ranked = useMemo(() => {
-    const base = filter === 'all' ? activeAll : rankedAll.filter((p) => p.status === filter);
+    const base = filter === 'all' ? activeAll : rankedAll.filter((p) => p.status === filter && !(filter === 'pending' && p.externalAppliedAt));
     return showIgnored ? base : base.filter((p) => !isHiddenStatus(p.status));
   }, [activeAll, rankedAll, filter, showIgnored]);
 
   // ===== 搜索 / 组合筛选 / 排序 =====
   // 纯逻辑在 lib/bossclaw/workbenchFilter.ts（回归脚本逐条断言），这里只做接线。
   // 顺序固定「先筛后排」：排序是稳定的，所以在筛选后的子集上排不会打乱智能顺序。
-  const wbFilterState = { query: wbQuery, platform: wbPlatform, city: wbCity, onlyStarred, minScore: wbMinScore };
+  const wbFilterState = { query: wbQuery, platform: wbPlatform, city: wbCity, onlyStarred, minScore: wbMinScore, calendarDay };
   const wbFilterActive = Boolean(wbQuery.trim() || wbPlatform !== 'all' || wbCity || onlyStarred || wbMinScore > 0);
   const cityOpts = useMemo(() => cityOptions(rankedAll), [rankedAll]);
-  const rankedFiltered = useMemo(
-    () => sortJobs(filterJobs(ranked, wbFilterState), sortKey),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ranked, wbQuery, wbPlatform, wbCity, onlyStarred, wbMinScore, sortKey],
+  // 语义搜索：只替换「关键词命中」这一段——平台/城市/星标/最低分等确定性筛选照常生效（取交集）。
+  const semanticActive = semanticOn && Boolean(wbQuery.trim()) && vectorInstalled;
+  const baseFiltered = useMemo(
+    () => filterJobs(ranked, { query: '', platform: wbPlatform, city: wbCity, onlyStarred, minScore: wbMinScore, calendarDay }),
+    [ranked, wbPlatform, wbCity, onlyStarred, wbMinScore, calendarDay],
   );
+
+  useEffect(() => {
+    const q = wbQuery.trim();
+    if (!semanticActive || !q) {
+      setSemanticResult(null);
+      setSemanticBusy(false);
+      setSemanticNotice('');
+      return;
+    }
+    let cancelled = false;
+    setSemanticBusy(true);
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          // 增量同步岗位索引（只嵌入新增/文本变化的岗位；未装包/运行时异常返回 ok:false）
+          const synced = await ensureJobsVectors(rankedAll);
+          if (cancelled) return;
+          if (!synced.ok) {
+            setSemanticResult(null);
+            setSemanticNotice(synced.error || '向量索引不可用，已回落关键词搜索');
+            return;
+          }
+          const candIds = baseFiltered.map((p) => p.id);
+          if (!candIds.length) {
+            setSemanticResult({ query: q, ids: [], scores: {} });
+            setSemanticNotice('');
+            return;
+          }
+          const r = await electronApi.vector.search({
+            collection: 'jobs',
+            query: q,
+            candidateIds: candIds,
+            topK: Math.min(50, candIds.length),
+          });
+          if (cancelled) return;
+          if (!r.ok) {
+            setSemanticResult(null);
+            setSemanticNotice(r.error || '语义检索失败，已回落关键词搜索');
+            return;
+          }
+          const scores: Record<string, number> = {};
+          for (const h of r.hits) scores[h.id] = h.score;
+          setSemanticResult({ query: q, ids: r.hits.map((h) => h.id), scores });
+          setSemanticNotice('');
+        } catch {
+          if (!cancelled) {
+            setSemanticResult(null);
+            setSemanticNotice('语义检索失败，已回落关键词搜索');
+          }
+        } finally {
+          if (!cancelled) setSemanticBusy(false);
+        }
+      })();
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [semanticActive, wbQuery, wbPlatform, wbCity, onlyStarred, wbMinScore, calendarDay, rankedAll, baseFiltered]);
+
+  // ===== 岗位「大致匹配度」（本地向量：简历/画像 ↔ 岗位 JD；只分较高/中等/较低，不打分）=====
+  // 与 AI 匹配分析/本地规则分完全独立：不写 analysis、不改变档位、排序权重与投递判定，只作参考角标。
+  const profileVText = useMemo(() => profileVectorText(profile, resumeText), [profile, resumeText]);
+  useEffect(() => {
+    if (!vectorInstalled || !profileVText || !rankedAll.length) {
+      setSemanticFit(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          // 确保岗位向量索引是最新的（增量；未装包/运行时异常时直接放弃，不改任何界面状态）
+          const synced = await ensureJobsVectors(rankedAll);
+          if (cancelled || !synced.ok) return;
+          const r = await electronApi.vector.rank({
+            collection: 'jobs',
+            text: profileVText,
+            candidateIds: rankedAll.map((p) => p.id),
+          });
+          if (cancelled || !r.ok) return;
+          const built = buildSemanticFitLevels(r.hits);
+          setSemanticFit({ sig: profileVText, levels: built.levels });
+        } catch { /* 静默降级：没有大致匹配度角标，不影响其他功能 */ }
+      })();
+    }, 700);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [vectorInstalled, profileVText, rankedAll]);
+
+  const rankedFiltered = useMemo(
+    () => {
+      if (semanticActive && semanticResult && semanticResult.query === wbQuery.trim()) {
+        const byId = new Map(ranked.map((p) => [p.id, p] as const));
+        return semanticResult.ids
+          .map((id) => byId.get(id))
+          .filter((p): p is PendingItem => Boolean(p));
+      }
+      return sortJobs(filterJobs(ranked, wbFilterState), sortKey);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ranked, wbQuery, wbPlatform, wbCity, onlyStarred, wbMinScore, sortKey, calendarDay, semanticActive, semanticResult],
+  );
+
+  // 「找相似」：用当前岗位自身的向量在全部岗位里取 top-10（只读展示，不影响任何匹配结论）
+  const similarTarget = similarTargetId ? rankedAll.find((p) => p.id === similarTargetId) || null : null;
+  useEffect(() => {
+    if (!similarTargetId) return;
+    const target = rankedAll.find((p) => p.id === similarTargetId);
+    if (!target) {
+      setSimilarState({ loading: false, ids: [], error: '该岗位已不在列表中' });
+      return;
+    }
+    let cancelled = false;
+    setSimilarState({ loading: true, ids: [], error: '' });
+    void (async () => {
+      try {
+        const synced = await ensureJobsVectors(rankedAll);
+        if (cancelled) return;
+        if (!synced.ok) {
+          setSimilarState({ loading: false, ids: [], error: synced.error || '向量索引不可用' });
+          return;
+        }
+        const r = await electronApi.vector.search({
+          collection: 'jobs',
+          text: jobVectorText(target),
+          excludeId: target.id,
+          candidateIds: rankedAll.map((p) => p.id),
+          topK: 10,
+        });
+        if (cancelled) return;
+        if (!r.ok) {
+          setSimilarState({ loading: false, ids: [], error: r.error || '语义检索失败' });
+          return;
+        }
+        setSimilarState({ loading: false, ids: r.hits.map((h) => h.id), error: '' });
+      } catch {
+        if (!cancelled) setSimilarState({ loading: false, ids: [], error: '语义检索失败' });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [similarTargetId, rankedAll]);
   // 多选只对「当前可见列表」生效：换筛选后把已不存在的 id 丢掉，避免批量操作误伤
   const selectedVisible = useMemo(
     () => rankedFiltered.filter((p) => selectedIds.has(p.id)),
@@ -3141,8 +3334,8 @@ export default function Workbench() {
     setSelectedIds(allVisibleSelected ? new Set() : new Set(rankedFiltered.map((p) => p.id)));
   };
   const onBatchApprove = () => {
-    const targets = selectedVisible.filter((p) => p.status === 'pending');
-    if (!targets.length) { message.info('所选岗位里没有「待确认」的，无需确认'); return; }
+    const targets = selectedVisible.filter((p) => p.status === 'pending' && !isExternalPending(p));
+    if (!targets.length) { message.info('所选岗位里没有可确认的站内岗位（外部采集岗位不参与投递）'); return; }
     Modal.confirm({
       title: `确认所选 ${targets.length} 个岗位？`,
       content: '缺少求职招呼语的岗位不会入队（仍留在「待确认」）。',
@@ -3152,7 +3345,7 @@ export default function Workbench() {
     });
   };
   const onBatchIgnore = () => {
-    const targets = selectedVisible.filter((p) => p.status === 'pending' || p.status === 'approved');
+    const targets = selectedVisible.filter((p) => !p.externalAppliedAt && (p.status === 'pending' || p.status === 'approved'));
     if (!targets.length) { message.info('所选岗位里没有可忽略的（投递中/已投递不支持批量忽略）'); return; }
     Modal.confirm({
       title: `忽略所选 ${targets.length} 个岗位？`,
@@ -3162,7 +3355,7 @@ export default function Workbench() {
       cancelText: '取消',
       onOk: () => {
         const ids = new Set(targets.map((p) => p.id));
-        setPending(pending.map((p) => (ids.has(p.id) ? { ...p, status: 'ignored' as const } : p)));
+        setPending(useDataStore.getState().pending.map((p) => (ids.has(p.id) && !p.externalAppliedAt && (p.status === 'pending' || p.status === 'approved') ? { ...p, status: 'ignored' as const } : p)));
         addLog('info', `已批量忽略 ${ids.size} 个岗位`);
         recomputeStats();
         setSelectedIds(new Set());
@@ -3195,6 +3388,34 @@ export default function Workbench() {
     });
   };
 
+  // 语义开关 / 找相似统一入口：未安装向量包时直接引导去设置页「本地能力」，不静默无反应。
+  const onToggleSemantic = async () => {
+    let st = vectorStatus;
+    if (!vectorReady(st)) {
+      st = await electronApi.vector.status();
+      setVectorStatus(st);
+    }
+    if (!vectorReady(st)) {
+      message.info('尚未安装中文向量包（约 23 MB，纯本地计算），已打开「设置 → 本地能力」');
+      useAppStore.getState().openSettings('local');
+      return;
+    }
+    setSemanticOn((v) => !v);
+  };
+  const openSimilar = async (p: PendingItem) => {
+    let st = vectorStatus;
+    if (!vectorReady(st)) {
+      st = await electronApi.vector.status();
+      setVectorStatus(st);
+    }
+    if (!vectorReady(st)) {
+      message.info('尚未安装中文向量包（约 23 MB，纯本地计算），已打开「设置 → 本地能力」');
+      useAppStore.getState().openSettings('local');
+      return;
+    }
+    setSimilarTargetId(p.id);
+  };
+
   // 长列表窗口化：`ranked` 可达上千条，全量 `.map` 直出会让首屏与筛选切换都卡。
   // 取舍见 `lib/listWindow.ts` 头注释：不用虚拟滚动库（卡片高度可变，固定行高必然跳动），
   // 改为「首屏 20 张 + 滚到底自动增量」，用户不滚就只有 20 张 DOM。
@@ -3207,13 +3428,20 @@ export default function Workbench() {
   // 「已投递」总数：标签计数与「清理已投递」入口共用同一口径
   const sentTotal = pending.filter((p) => p.status === 'sent').length;
   const WB_FILTERS = [
-    { key: 'all', label: `全部 ${visibleAllCount}` },
-    { key: 'pending', label: `待确认 ${pending.filter((p) => p.status === 'pending').length}` },
-    { key: 'approved', label: `待投递 ${pending.filter((p) => p.status === 'approved').length}` },
-    { key: 'approved_queue', label: `投递中 ${pending.filter((p) => p.status === 'approved_queue').length}` },
-    { key: 'sent', label: `已投递 ${sentTotal}` },
-    { key: 'failed', label: `失败 ${pending.filter((p) => p.status === 'failed').length}` },
+    { key: 'all', label: '全部', count: visibleAllCount },
+    { key: 'pending', label: '待确认', count: statToConfirm },
+    { key: 'approved', label: '待投递', count: statToDeliver },
+    { key: 'approved_queue', label: '投递中', count: pending.filter((p) => p.status === 'approved_queue').length },
+    { key: 'sent', label: '已投递', count: sentTotal },
+    { key: 'failed', label: '失败', count: statFailed },
   ];
+  const listHint = filter === 'sent'
+    ? `已投递 ${sentTotal} 个岗位`
+    : rankedFiltered.length > 0 && rankedFiltered.every(isExternalPending)
+      ? '外部岗位需前往原网站申请，可在岗位卡片中更新进度。'
+      : rankedFiltered.some((p) => p.status === 'pending' && !isExternalPending(p))
+        ? '确认前请核对招呼语，内容不能为空。'
+        : null;
 
   // ===== 岗位福利标签（welfareTag）=====
   // 原实现是渲染期逐卡执行的纯函数（含 51 条正则），Workbench 任何 state 变化
@@ -3416,7 +3644,7 @@ export default function Workbench() {
               className="wb-model-row__select"
               popupMatchSelectWidth={false}
               value={activeModelProfile?.id}
-              placeholder="未配置模型，点右侧「管理模型」添加"
+              placeholder="请选择模型"
               onChange={(id) => {
                 if (!activateProfile(String(id))) return;
                 const p = config.modelProfiles.find((x) => x.id === id);
@@ -3465,7 +3693,7 @@ export default function Workbench() {
             <Alert
               type="info"
               showIcon
-              style={{ marginTop: 10, padding: '6px 10px', background: '#fff' }}
+              style={{ marginTop: 10, padding: '6px 10px' }}
               message={
                 <span style={{ fontSize: 12 }}>
                   无关键字采集：岗位按账号内求职意向推荐，请先完善在线简历与求职意向。
@@ -3482,21 +3710,11 @@ export default function Workbench() {
             />
           )}
 
-          <div className="delivery-summary" style={{ marginTop: 8 }}>
-            <Text type="secondary" style={{ fontSize: 12, flex: 1 }}>
-              {deliveryTasks.length > 0
-                ? [
-                    statDelivering && `投递中 ${statDelivering} 个`,
-                    statToConfirm && `待确认 ${statToConfirm} 个`,
-                    statToDeliver && `待投递 ${statToDeliver} 个`,
-                    statDone && `已完成 ${statDone} 个`,
-                    statFailed && `失败 ${statFailed} 个`,
-                  ].filter(Boolean).join(' · ') + '，可在下方列表查看详情。'
-                : collecting
-                  ? `正在逐个读取岗位信息，结果会自动加入下方列表…${analysisStats.running || analysisStats.queued ? ` 当前 AI 分析 ${analysisStats.running} 个，排队 ${analysisStats.queued} 个。` : ''}`
-                  : '还没有进行中的岗位。点「搜索采集」按投递方向采集岗位，或在右侧浏览器打开岗位后点「加入任务」，进度会实时显示在这里。'}
-            </Text>
-          </div>
+          {(analysisStats.running > 0 || analysisStats.queued > 0) && (
+            <div style={{ marginTop: 8, fontSize: 12, color: 'var(--fg-muted)' }}>
+              AI 分析中 {analysisStats.running} · 排队 {analysisStats.queued}
+            </div>
+          )}
 
           {collectRuns.length > 0 && (
             <div
@@ -3570,13 +3788,7 @@ export default function Workbench() {
             </div>
           )}
 
-          {!visualCollecting && !cfxCollecting && !activeItem && (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={deliveryTasks.length > 0 ? '没有正在投递的岗位' : '还没有岗位，先「搜索采集」或「加入任务」'}
-              style={{ marginTop: 8 }}
-            />
-          )}          {activeItem && (
+          {activeItem && (
             <div className="delivery-task-list">
               <div key={activeItem.id} className={'delivery-task is-' + activeItem.status + ' is-active'}>
                 <div className="delivery-task-head">
@@ -3629,7 +3841,10 @@ export default function Workbench() {
             size="small"
             value={filter}
             onChange={(val) => { setFilter(val as string); setSelectedIds(new Set()); }}
-            options={WB_FILTERS.map((f) => ({ value: f.key, label: f.label }))}
+            options={WB_FILTERS.map((f) => ({
+              value: f.key,
+              label: <span className="wb-filter-label">{f.label}<b>{f.count}</b></span>,
+            }))}
           />
           {/* 搜索 + 组合筛选 + 排序：只对当前 Tab 的数组做内存过滤，不查全库、不支持正则。
               筛选生效时右侧常驻「N → M / 清除」，避免用户以为岗位被清空了。 */}
@@ -3638,18 +3853,44 @@ export default function Workbench() {
               allowClear
               size="small"
               prefix={<SearchOutlined />}
-              placeholder="搜公司 / 职位 / HR / 城市，空格分隔多关键词"
+              placeholder="搜索岗位"
+              aria-label="搜索岗位、公司、HR、城市、薪资、福利、JD 或备注"
               value={wbQuery}
               onChange={(e) => { setWbQuery(e.target.value); setSelectedIds(new Set()); }}
-              style={{ flex: '1 1 200px', minWidth: 160 }}
             />
+            <Tooltip title={vectorInstalled ? (semanticOn ? '关闭语义搜索（回到关键词匹配）' : '开启语义搜索：按语义相似度召回岗位（匹配 JD 正文与同义表达），不改变匹配分') : '尚未安装中文向量包（约 23 MB，纯本地计算）。点击前往「设置 → 本地能力」'}>
+              <Button
+                size="small"
+                type={semanticActive ? 'primary' : 'default'}
+                loading={semanticBusy && semanticOn}
+                onClick={() => void onToggleSemantic()}
+                aria-pressed={semanticActive}
+              >
+                语义
+              </Button>
+            </Tooltip>
+            <Button
+              size="small"
+              type={onlyStarred ? 'primary' : 'default'}
+              icon={onlyStarred ? <StarFilled /> : <StarOutlined />}
+              onClick={() => { setOnlyStarred((v) => !v); setSelectedIds(new Set()); }}
+              aria-pressed={onlyStarred}
+              title="只看我加了星标的岗位"
+            >
+              只看星标
+            </Button>
+          </div>
+          <div className="wb-filter-fields">
             <Select
               size="small"
               value={wbPlatform}
-              onChange={(v) => { setWbPlatform(v as JobPlatform | 'all'); setSelectedIds(new Set()); }}
-              style={{ width: 104 }}
+              aria-label="按平台或扩展来源筛选"
+              onChange={(v) => { setWbPlatform(v); if (v.startsWith('extension')) setFilter('all'); setSelectedIds(new Set()); }}
               options={[
                 { value: 'all', label: '全部平台' },
+                { value: 'extension', label: '扩展采集' },
+                { value: 'extension-applied', label: '扩展已投' },
+                { value: 'extension-due', label: '扩展到期跟进' },
                 ...PLATFORM_IDS.filter((p) => platformEnabled(config, p)).map((p) => ({ value: p, label: platformLabel(p) })),
               ]}
             />
@@ -3657,7 +3898,7 @@ export default function Workbench() {
               size="small"
               value={wbCity}
               onChange={(v) => { setWbCity(String(v || '')); setSelectedIds(new Set()); }}
-              style={{ width: 108 }}
+              aria-label="城市"
               options={[
                 { value: '', label: '全部城市' },
                 ...cityOpts.map((c) => ({ value: c.value, label: `${c.label}（${c.count}）` })),
@@ -3667,7 +3908,7 @@ export default function Workbench() {
               size="small"
               value={wbMinScore}
               onChange={(v) => { setWbMinScore(Number(v) || 0); setSelectedIds(new Set()); }}
-              style={{ width: 96 }}
+              aria-label="最低匹配分"
               options={[
                 { value: 0, label: '不限分数' },
                 { value: 70, label: '≥ 70 分' },
@@ -3680,24 +3921,28 @@ export default function Workbench() {
               size="small"
               value={sortKey}
               onChange={(v) => setSortKey(v as WbSortKey)}
-              style={{ width: 132 }}
+              aria-label="岗位排序"
               options={WB_SORT_OPTIONS}
             />
-            <Button
-              size="small"
-              type={onlyStarred ? 'primary' : 'default'}
-              icon={onlyStarred ? <StarFilled /> : <StarOutlined />}
-              onClick={() => { setOnlyStarred((v) => !v); setSelectedIds(new Set()); }}
-              title="只看我加了星标的岗位"
-            >
-              只看星标
-            </Button>
-            {wbFilterActive && (
-              <Button size="small" type="link" onClick={resetWbFilter}>
-                清除筛选（{ranked.length} → {rankedFiltered.length}）
-              </Button>
-            )}
           </div>
+          {wbFilterActive && (
+            <Button size="small" type="link" onClick={resetWbFilter}>
+              清除筛选（{ranked.length} → {rankedFiltered.length}）
+            </Button>
+          )}
+          {(semanticOn || semanticBusy) && (
+            <div style={{ fontSize: 12, color: 'var(--fg-subtle)', margin: '4px 0 0', lineHeight: 1.5 }}>
+              {!vectorInstalled
+                ? '向量包不可用，已切换为关键词搜索'
+                : semanticNotice
+                  ? `语义搜索暂不可用：${semanticNotice}（当前按关键词搜索）`
+                  : semanticBusy
+                    ? '正在计算语义相关性…'
+                    : semanticResult
+                      ? `语义相关 · 前 ${semanticResult.ids.length} 条（不影响匹配分）`
+                      : '输入关键词查找相关岗位'}
+            </div>
+          )}
           <div className="wb-filter-toolbar">
             <button
               type="button"
@@ -3742,39 +3987,43 @@ export default function Workbench() {
             </div>
           )}
         </div>
-        <div className="wb-sort-hint">
-          <InfoCircleOutlined className="wb-sort-hint__icon" />
-          <Text type="secondary" style={{ fontSize: 11, lineHeight: 1.4 }}>
-            {filter === 'sent'
-              ? `共 ${sentTotal} 个已投递岗位记录；可逐条删除，也可一次清理全部。`
-              : '待确认岗位按 AI 匹配分从高到低排列；点「确认」即加入「投递中」队列，确认前可先修改求职招呼语（招呼语为空则无法确认）。'}
-          </Text>
-          {/* 批量清理入口挂在提示条右侧：只在「已投递」标签下出现，不挤占上方 3 列主操作按钮组 */}
-          {filter === 'sent' && (
-            <Button
-              size="small"
-              danger
-              type="text"
-              className="wb-sort-hint__action"
-              icon={<DeleteOutlined />}
-              onClick={onClearDelivered}
-              disabled={!sentTotal}
-              title="一次删除全部已投递岗位记录（清空已投递列表）"
-            >
-              清理已投递
-            </Button>
-          )}
-        </div>
+        {listHint && (
+          <div className="wb-sort-hint">
+            <InfoCircleOutlined className="wb-sort-hint__icon" />
+            <Text type="secondary" style={{ fontSize: 12 }}>{listHint}</Text>
+            {filter === 'sent' && (
+              <Button
+                size="small"
+                danger
+                type="text"
+                className="wb-sort-hint__action"
+                icon={<DeleteOutlined />}
+                onClick={onClearDelivered}
+                disabled={!sentTotal}
+                title="一次删除全部已投递岗位记录（清空已投递列表）"
+              >
+                清理已投递
+              </Button>
+            )}
+          </div>
+        )}
         <div className="wb-jobs">
           {rankedFiltered.length === 0 ? (
-            <div className="soft-block" style={{ padding: '40px 20px', textAlign: 'center' }}>
-              <Empty description={wbFilterActive ? '当前筛选条件下没有岗位，点上方「清除筛选」可还原' : '暂无任务。在右侧浏览器打开岗位后点「加入任务」'} />
+            <div className="soft-block" style={{ padding: 16 }}>
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={wbFilterActive ? '没有符合筛选条件的岗位' : collecting ? '正在采集岗位…'
+                  : pending.length ? '暂无相关岗位' : '搜索采集或从详情页加入任务'}
+              />
             </div>
           ) : (
             <>
               {visibleJobs.map((p: PendingItem) => {
                 const chip = scoreChip(p.analysis?.score);
-                const st = isClosedJob(p)
+                const semanticLevel = semanticFit && semanticFit.sig === profileVText ? semanticFit.levels[p.id] : undefined;
+                const st = isExternalPending(p) && p.externalAppliedAt
+                  ? { color: 'success', label: '外部已投' }
+                  : isClosedJob(p)
                   ? { color: 'default', label: '已关闭' }
                   : STATUS_TAG[p.status] || { color: 'default', label: p.status };
                 const dd = dueDiligenceTag(p.job?.dueDiligence);
@@ -3816,12 +4065,34 @@ export default function Workbench() {
                       <div className="job-header-main">
                         <div className="job-title-row">
                           <div className="job-title">
-                            <PlatformChip platform={p.job?.platform} compact />
+                            {isExternalPending(p) ? (
+                              <span
+                                className="platform-chip platform-chip--compact"
+                                style={{ background: 'rgba(100,116,139,0.16)', color: '#475569' }}
+                                title="外部采集岗位（来自浏览器扩展；仅用于匹配 / 定制简历，不参与站内投递）"
+                              >
+                                外部
+                              </span>
+                            ) : (
+                              <PlatformChip platform={p.job?.platform} compact />
+                            )}
                             {cleanTitle(p.job?.title, p.job?.salary)}
                           </div>
                           <div className="job-header-badges">
                             {p.priorityRank != null && <span className="score-rank">#{p.priorityRank}</span>}
                             {chip.cls && <span className={'score-chip ' + chip.cls}>{chip.text}</span>}
+                            {filter !== 'ignored' && filter !== 'skipped' && (
+                              <Tooltip title={vectorInstalled ? '找相似岗位（按 JD 语义相似度，本地计算，不影响匹配分）' : '需先在 设置 → 本地能力 安装向量包'}>
+                                <Button
+                                  size="small"
+                                  type="text"
+                                  style={{ padding: '0 4px', height: 20, fontSize: 11 }}
+                                  onClick={(e) => { e.stopPropagation(); void openSimilar(p); }}
+                                >
+                                  找相似
+                                </Button>
+                              </Tooltip>
+                            )}
                             {/* 星标：纯本地记号（不参与排序权重与 AI 判定），配合「只看星标」筛选使用 */}
                             <button
                               className={'job-star-btn' + (p.starred ? ' is-on' : '')}
@@ -3848,6 +4119,23 @@ export default function Workbench() {
                           </div>
                         )}
                         <div className="job-meta job-meta--wb">
+                          {semanticLevel ? (
+                            <Tooltip title="本地向量按「简历/职业画像 ↔ 岗位 JD」的语义相近程度大致分档（较高 / 中等 / 较低），不显示分数；仅作参考，不替代 AI 匹配分析，也不改变匹配档位、排序权重与投递判定。">
+                              <span className={`semantic-fit-tag semantic-fit-tag--${semanticLevel}`}>
+                                大致匹配：{SEMANTIC_FIT_LABELS[semanticLevel]}
+                              </span>
+                            </Tooltip>
+                          ) : null}
+                          {semanticActive && semanticResult?.scores[p.id] != null ? (
+                            <Tooltip title="本地向量语义召回命中，仅表示与搜索词语义相近；不是匹配分，不改变档位、排序权重与投递。">
+                              <span className="task-flag-badge task-flag-badge--neutral">语义相关</span>
+                            </Tooltip>
+                          ) : null}
+                          {isExternalPending(p) && p.externalFollowUp && p.status !== 'ignored' && (
+                            <Tag color={p.externalFollowUp <= calendarDay ? 'orange' : 'default'}>
+                              {p.externalFollowUp === calendarDay ? '今天跟进' : (p.externalFollowUp < calendarDay ? '逾期 ' : '跟进 ') + p.externalFollowUp}
+                            </Tag>
+                          )}
                           {/* 首个标签 = AI 四种匹配度（档位：推荐/匹配/谨慎/不推荐，由 AI 四层整体裁决生成）；
                               旧数据缺 fitLevel 时降级为决策徽标（推荐/谨慎/不推荐），避免两枚「推荐」重复展示 */}
                           {p.analysis && (
@@ -3908,18 +4196,21 @@ export default function Workbench() {
                           <Input.TextArea
                             size="small"
                             autoSize={{ minRows: 1, maxRows: 4 }}
-                            maxLength={200}
+                            maxLength={isExternalPending(p) ? 1000 : 200}
                             showCount
                             value={noteDraft[p.id] ?? p.userNote ?? ''}
                             placeholder="例如「已投过这家」「HR 说下周联系」——只存本地，不会发给模型或 HR"
                             onChange={(e) => setNoteDraft((m) => ({ ...m, [p.id]: e.target.value }))}
                             onBlur={() => {
-                              const v = String(noteDraft[p.id] ?? p.userNote ?? '').trim().slice(0, 200);
+                              const v = String(noteDraft[p.id] ?? p.userNote ?? '').trim().slice(0, isExternalPending(p) ? 1000 : 200);
                               if (v !== String(p.userNote || '')) updatePending(p.id, { userNote: v });
                               setNoteDraft((m) => { const next = { ...m }; delete next[p.id]; return next; });
                             }}
                           />
                         </div>
+                        {isExternalPending(p) && (
+                          <ExternalTracking item={p} today={calendarDay} onChange={patch => updatePending(p.id, patch)} />
+                        )}
                         {/* 求职进展（P1-6）：与投递状态正交，只做 HR 侧流程跟踪；未投递的岗位不展示 */}
                         {(p.status === 'sent' || p.progressStage) && (
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 0 8px' }}>
@@ -4001,7 +4292,32 @@ export default function Workbench() {
                       );
                     })()}
                     <div className="job-actions">
-                      {isPending ? (
+                      {isPending || isExternalPending(p) ? (
+                        isExternalPending(p) ? (
+                          // ===== 外部采集岗位：只能去原网站申请，永不进投递队列 =====
+                          <>
+                            <div className="job-actions-right">
+                              {p.externalAppliedAt || p.status === 'ignored' ? (
+                                <Button size="small" onClick={() => updatePending(p.id, { status: 'pending', externalAppliedAt: undefined, externalAppliedBy: undefined })}>恢复未投</Button>
+                              ) : (
+                                <Button size="small" type="primary" onClick={() => electronApi.external.open(String(p.job?.url || ''))}>去原网站申请</Button>
+                              )}
+                            </div>
+                            <div className="job-actions-left">
+                              {p.status === 'pending' && !p.externalAppliedAt ? (
+                                <Tooltip title="仅记录申请状态，不会提交简历">
+                                  <Button size="small" onClick={() => updatePending(p.id, { externalAppliedAt: Date.now(), externalAppliedBy: undefined })}>标为已投</Button>
+                                </Tooltip>
+                              ) : (
+                                <Button size="small" onClick={() => electronApi.external.open(String(p.job?.url || ''))}>打开原网页</Button>
+                              )}
+                              <Button size="small" onClick={() => toggleExpanded(p.id)}>{isExpanded ? '收起跟进' : '备注与跟进'}</Button>
+                              <Tooltip title={JOB_ACTION_TIPS.mockInterview}><Button size="small" onClick={openMockInterview}>面试</Button></Tooltip>
+                              {p.status === 'ignored' ? deleteTerminalButton('已忽略') :
+                                !p.externalAppliedAt && <Button size="small" onClick={() => onIgnore(p.id)}>忽略</Button>}
+                            </div>
+                          </>
+                        ) : (
                         // ===== 待确认：唯一可「确认沟通」的态（无招呼语会被 onApprove 拒绝）=====
                         <>
                           <div className="job-actions-right">
@@ -4013,6 +4329,7 @@ export default function Workbench() {
                             <Tooltip title={JOB_ACTION_TIPS.ignore}><Button size="small" onClick={() => onIgnore(p.id)}>忽略</Button></Tooltip>
                           </div>
                         </>
+                        )
                       ) : p.status === 'approved_queue' || p.status === 'approved' ? (
                         // ===== 已确认入队（投递中）/ 历史遗留待投递：只能「撤回」退回待确认 =====
                         // 09-16：批准即入队后 approved_queue 是常态。此前该态落入下面的兜底分支，
@@ -4141,6 +4458,77 @@ export default function Workbench() {
             </div>
           </>
         )}
+      </Modal>
+
+      {/* 找相似：本地向量检索 top-10，只读展示，不写任何分析结论 */}
+      <Modal
+        open={Boolean(similarTargetId)}
+        onCancel={() => {
+          setSimilarTargetId(null);
+          setSimilarState({ loading: false, ids: [], error: '' });
+        }}
+        title={similarTarget ? `与「${cleanTitle(similarTarget.job?.title, similarTarget.job?.salary)}」相似的岗位` : '找相似岗位'}
+        width={680}
+        footer={<Button onClick={() => { setSimilarTargetId(null); setSimilarState({ loading: false, ids: [], error: '' }); }}>关闭</Button>}
+      >
+        {similarState.loading ? (
+          <Text type="secondary">正在本地计算向量并检索相似岗位…（首次会增量建立/更新岗位索引）</Text>
+        ) : similarState.error ? (
+          <Alert type="warning" showIcon message={similarState.error} />
+        ) : (() => {
+          const byId = new Map(rankedAll.map((p) => [p.id, p] as const));
+          const rows = similarState.ids
+            .map((id) => byId.get(id))
+            .filter((p): p is PendingItem => Boolean(p));
+          if (!rows.length) {
+            return <Text type="secondary">没有找到相似岗位（当前列表岗位过少或 JD 内容过短）。</Text>;
+          }
+          return (
+            <div>
+              <div style={{ fontSize: 12, opacity: 0.7, marginBottom: 8 }}>
+                按岗位标题与 JD 正文的语义相似度排序，仅供发现参考（不是匹配分，不会改变任何匹配结论与投递状态）。
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 420, overflow: 'auto' }}>
+                {rows.map((p, idx) => (
+                  <div
+                    key={p.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      padding: '6px 8px',
+                      border: '1px solid var(--border-subtle, rgba(148,163,184,0.25))',
+                      borderRadius: 8,
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 20,
+                        height: 20,
+                        borderRadius: 10,
+                        background: 'var(--hover-bg, rgba(148,163,184,0.15))',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: 12,
+                        flex: '0 0 auto',
+                      }}
+                    >
+                      {idx + 1}
+                    </span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 13, fontWeight: 500 }}>{cleanTitle(p.job?.title, p.job?.salary)}</div>
+                      <div style={{ fontSize: 12, opacity: 0.7, marginTop: 2 }}>
+                        {formatMetaLine(p.job?.company, p.job?.location, p.job?.salary) || '岗位信息待补全'}
+                      </div>
+                    </div>
+                    <Button size="small" onClick={() => openJobByEngine(p.job)}>打开</Button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
     </div>
   );

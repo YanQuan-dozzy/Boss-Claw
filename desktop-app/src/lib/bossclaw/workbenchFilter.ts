@@ -6,7 +6,7 @@
 // 所以这里只放纯函数，回归脚本 `workbench-filter-regression.mjs` 逐条断言。
 //
 // 口径（与页面上 Tab 的语义保持一致）：
-//   · 搜索：空格分隔多关键词，**全部命中**才算匹配（AND）；匹配范围 = 标题 / 公司 / HR / 地点 / 备注。
+//   · 搜索：空格分隔多关键词，全部命中才算匹配。可跨岗位信息、JD、福利和备注命中。
 //     不做正则、不查全库 —— 只对当前 Tab 已加载的数组做内存过滤。
 //   · 排序：'smart' = 保持入参顺序（reorder 由 priority.rerankPending 决定，本层不重排）；
 //     其余三种都是**稳定排序**（同值时保留智能顺序），避免同一分数下卡片乱跳。
@@ -14,12 +14,15 @@
 
 import type { JobPlatform, PendingItem } from './types';
 import { jobMonthlySalaryFloor } from './jobMatch';
+import { isExternalPending } from './extensionCapture';
+import { today } from './defaults';
 
 export interface WbFilter {
   /** 搜索词（空格分隔多关键词，AND 关系） */
   query?: string;
   /** 平台筛选；'all' 或省略 = 不限 */
-  platform?: JobPlatform | 'all';
+  platform?: JobPlatform | 'extension' | 'extension-applied' | 'extension-due' | 'all';
+  calendarDay?: string;
   /** 城市筛选；'' / 省略 = 不限 */
   city?: string;
   /** 只看星标 */
@@ -43,14 +46,18 @@ export function parseQuery(query?: string | null): string[] {
   return [...new Set(raw)];
 }
 
-/** 搜索命中的语料：标题 / 公司 / HR / 地点 / 用户备注。 */
+/** 只使用岗位本身和用户备注，不搜索匹配结论和简历。 */
 function searchCorpus(p: PendingItem): string {
   return [
     p.job?.title,
     p.job?.company,
     p.job?.recruiterName,
     p.job?.location,
+    p.job?.salary,
+    p.job?.welfare,
+    p.job?.description,
     p.userNote,
+    p.externalHistory?.map(e => e.text).join(' '),
   ]
     .filter(Boolean)
     .join(' ')
@@ -104,7 +111,12 @@ export function filterJobs(list: PendingItem[], f: WbFilter = {}): PendingItem[]
   const minScore = Number(f.minScore) || 0;
   if (!tokens.length && !platform && !city && !f.onlyStarred && minScore <= 0) return list;
   return list.filter((p) => {
-    if (platform && (p.job?.platform || 'boss') !== platform) return false;
+    if (platform === 'extension' || platform === 'extension-applied' || platform === 'extension-due') {
+      if (!isExternalPending(p)) return false;
+      if (platform === 'extension-applied' && (!p.externalAppliedAt || p.status === 'ignored')) return false;
+      if (platform === 'extension-due' && (p.status === 'ignored' || !p.externalFollowUp ||
+          p.externalFollowUp > (f.calendarDay || today()))) return false;
+    } else if (platform && (p.job?.platform || (isExternalPending(p) ? '' : 'boss')) !== platform) return false;
     if (city && cityOf(p.job?.location) !== city) return false;
     if (f.onlyStarred && !p.starred) return false;
     if (minScore > 0 && scoreOf(p) < minScore) return false;

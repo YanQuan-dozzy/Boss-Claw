@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 132 104" fill="none">
+  <defs>
+    <linearGradient id="back" x2="1" y2="1">
+      <stop stop-color="#81e5d0"/><stop offset="1" stop-color="#0da399"/>
+    </linearGradient>
+    <linearGradient id="page" x2=".7" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#edfffc"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="68" cy="93" rx="46" ry="4" fill="#0b8e80" opacity=".1"/>
+  <g transform="rotate(-13 60 55)">
+    <rect x="26" y="22" width="58" height="67" rx="7" fill="url(#back)" stroke="#19b3a2"/>
+    <path d="M32 36v43" stroke="#b6f6e2" stroke-width="2" stroke-linecap="round"/>
+  </g>
+  <g transform="rotate(9 70 50)">
+    <rect x="44" y="9" width="58" height="76" rx="7" fill="#0e887b" opacity=".2"/>
+    <rect x="42" y="6" width="58" height="76" rx="7" fill="url(#page)" stroke="#74cabc" stroke-width="1.4"/>
+    <rect x="50" y="15" width="21" height="21" rx="5" fill="#d6f7ef"/>
+    <path d="M58 22v-2h5v2" stroke="#0b9688" stroke-width="1.5"/>
+    <rect x="54" y="22" width="13" height="9" rx="2" fill="#0ba69b"/>
+    <path d="M54 25.5h13m-6.5-1v3" stroke="#e7fffb"/>
+    <path d="M78 21h12m-12 8h8M52 45h37M52 54h26M52 63h31M52 72h17" stroke="#a1d9d3" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M52 45h22" stroke="#3ab9ac" stroke-width="3.5" stroke-linecap="round"/>
+  </g>
+  <path d="m102 78 15 13" stroke="#126b68" stroke-width="9" stroke-linecap="round"/>
+  <path d="m106 80 11 10" stroke="#28958e" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="90" cy="66" r="19" fill="#e4fff9" stroke="#117b75" stroke-width="4"/>
+  <circle cx="90" cy="66" r="15" stroke="#97e9df" stroke-width="2"/>
+  <path d="m82.5 66 5 5 10-11" stroke="#09a88e" stroke-linecap="round" stroke-linejoin="round" stroke-width="4"/>
+  <path d="M14 12q0 8-8 8 8 0 8 8 0-8 8-8-8 0-8-8m103 15q0 6-6 6 6 0 6 6 0-6 6-6-6 0-6-6" fill="#10b5a3"/>
+  <circle cx="13" cy="67" r="3" fill="#fbb959"/><circle cx="112" cy="13" r="2" fill="#54ccba"/>
+</svg>

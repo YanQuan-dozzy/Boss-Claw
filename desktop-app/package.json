@@ -47,6 +47,9 @@
     "test:scheduler-main": "node scripts/scheduler-main-regression.mjs",
     "test:chat-identity": "python -m unittest discover -s camoufox/tests -p \"test_identity_relax.py\"",
     "test:workbench-filter": "node scripts/workbench-filter-regression.mjs",
+    "test:extension": "node scripts/extension-bridge-regression.mjs && node scripts/extension-capture-regression.mjs && node scripts/extension-match-regression.mjs && node scripts/extension-standalone-regression.mjs && node scripts/extension-autofill-regression.mjs && node scripts/extension-ai-regression.mjs && node scripts/extension-list-regression.mjs && node scripts/extension-sync-regression.mjs && node scripts/extension-settings-regression.mjs",
+    "build:extension": "node scripts/build-extension.mjs",
+    "test:extension:ui": "node scripts/extension-panel-smoke.mjs",
     "test:diagnostics": "node scripts/diagnostics-regression.mjs",
     "test:diag-pack": "node scripts/diag-pack-regression.mjs",
     "test:notify-quiet": "node scripts/notify-quiet-regression.mjs",
@@ -75,6 +78,8 @@
     "test:liepin-delivery": "python -m unittest discover -s camoufox/tests -p \"test_liepin_delivery.py\"",
     "test:mock-interview-tts": "node scripts/mock-interview-tts-smoke.mjs",
     "test:bank": "node scripts/bank-recall-regression.mjs && node scripts/bank-repo-smoke.mjs",
+    "test:vector": "node scripts/vector-index-regression.mjs",
+    "test:vector-smoke": "node scripts/vector-pack-smoke.mjs",
     "build:bank": "node scripts/build-bank.mjs",
     "test:mock-interview-delivery": "node scripts/mock-interview-delivery-regression.mjs",
     "test:mock-interview-asr": "node scripts/mock-interview-asr-smoke.mjs",
@@ -105,6 +110,7 @@
       "skills/**/*",
       "resources/**/*",
       "node_modules/sherpa-onnx-*/**",
+      "node_modules/onnxruntime-node/**",
       "package.json",
       "!**/*.pyc",
       "!**/__pycache__",
@@ -163,7 +169,8 @@
       "electron/preload/liepin-im.cjs",
       "resources/icon.ico",
       "resources/icon.png",
-      "node_modules/sherpa-onnx-*/**"
+      "node_modules/sherpa-onnx-*/**",
+      "node_modules/onnxruntime-node/**"
     ]
   },
   "dependencies": {
@@ -171,6 +178,7 @@
     "antd": "^5.21.6",
     "cloakbrowser": "^0.5.7",
     "mammoth": "^1.8.0",
+    "onnxruntime-node": "^1.31.1",
     "playwright-core": "1.62",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

@@ -68,6 +68,14 @@ const RCEDIT_HINT =
   '③ 手动放置到本机 electron-builder Cache/winCodeSign/<hash>/ 下。';
 
 exports.default = async function (context) {
+  // electron-builder 的 afterPack 配置只接受单个入口，故把「按目标平台裁剪 onnxruntime-node
+  // 全平台二进制」一并挂在这里；它必须在平台判断之前执行（mac/linux 打包同样要裁剪）。
+  try {
+    await require('./prune-ort.js').default(context);
+  } catch (e) {
+    console.warn(`[after-pack] 裁剪 onnxruntime-node 失败（继续打包）：${e && e.message ? e.message : e}`);
+  }
+
   // 仅处理 Windows 打包；mac/linux 走各自平台图标，无需 rcedit。
   if (process.platform !== 'win32') return;
 

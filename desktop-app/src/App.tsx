@@ -24,6 +24,9 @@ import { useRuntimeLogsStore } from './store/useRuntimeLogsStore';
 import { collectGhostRunPatches } from './lib/bossclaw/ghostTaskRuns';
 import { dueInterviewReminder, markInterviewReminded, interviewReminderText } from './lib/bossclaw/interviewSchedule';
 import { notifySystem } from './lib/notify';
+import { electronApi } from './lib/electronApi';
+import { capturedSummary, newCapturedItems } from './lib/bossclaw/extensionCapture';
+import { reconcileTracking } from './lib/bossclaw/extensionTracking';
 
 // 数据版本号：与主进程 main.cjs 的 DATA_VERSION 对齐，v3 重建后首次启动清空旧数据
 const DATA_VERSION = 'v3-rebuild-20260815';
@@ -308,6 +311,73 @@ export default function App() {
   // 启动全局定时任务调度器（应用运行期间按设定时刻触发投递/采集/备份）
   useEffect(() => {
     startScheduler();
+  }, []);
+
+  // 浏览器扩展采集接入（A1）：真实浏览器里的扩展 → 本机桥采集箱 → 工作台「待确认」。
+  // 只入库、不投递：外部岗位（source='extension'）在确认 / 批量确认 / 引擎选岗 / 自动沟通里都会被跳过。
+  useEffect(() => {
+    let cancelled = false;
+    const importIncoming = (rawList: unknown[]) => {
+      if (!rawList.length) return;
+      const ids = rawList.map((x) => String((x as { id?: string } | null)?.id || '')).filter(Boolean);
+      const pending = useDataStore.getState().pending;
+      const fresh = newCapturedItems(pending, rawList);
+      for (const item of fresh) useDataStore.getState().addPendingItem(item);
+      if (fresh.length) {
+        useRuntimeLogsStore.getState().addLog(
+          'info',
+          `已从浏览器扩展采集 ${fresh.length} 个外部岗位（仅用于匹配 / 定制简历，不参与投递）：${fresh.slice(0, 2).map((x) => capturedSummary(x)).join('、')}`
+        );
+      }
+      if (ids.length) void electronApi.ext.ackInbox(ids);
+    };
+    void electronApi.ext.inbox().then((items) => {
+      if (!cancelled) importIncoming(items);
+    });
+    const off = electronApi.ext.onCaptured((item) => {
+      if (!cancelled) importIncoming([item]);
+    });
+    return () => {
+      cancelled = true;
+      off();
+    };
+  }, []);
+
+  useEffect(() => electronApi.ext.onSyncRequest(({ id, items }) => {
+    const pending = useDataStore.getState().pending;
+    const result = reconcileTracking(pending, items);
+    if (!result) return void electronApi.ext.syncReply(id, { error: 'invalid_sync' });
+    // 同步写入触发原有持久化，保留对端字段时间，避免回写成桌面编辑。
+    if (pending !== result.pending) useDataStore.setState({ pending: result.pending });
+    void electronApi.ext.syncReply(id, { items: result.items });
+  }), []);
+
+  // 扩展侧栏「匹配参考」：主进程把岗位转来，这里用桌面端同一套 computeLocalMatch 算完回传。
+  // 只读计算：不写 AI 缓存、不入队、不改任何 store；6s 内没回主进程按超时处理。
+  useEffect(() => {
+    let cancelled = false;
+    const off = electronApi.ext.onMatchRequest((req) => {
+      const id = String(req?.id || '');
+      if (!id) return;
+      // 动态 import：匹配模块依赖 matching/llm 一大串，不能因此进首屏主包（只在侧栏真的要匹配时才加载）
+      void import('./lib/bossclaw/extensionMatch')
+        .then((m) => {
+          if (cancelled) return undefined;
+          const data = useDataStore.getState();
+          const cfg = useSettingsStore.getState().config;
+          const result = m.buildExtensionMatch(req.job as Record<string, unknown>, {
+            profile: data.profile,
+            config: cfg,
+            resumeText: data.resumeText,
+          });
+          return electronApi.ext.matchReply(id, result);
+        })
+        .catch(() => electronApi.ext.matchReply(id, null));
+    });
+    return () => {
+      cancelled = true;
+      off();
+    };
   }, []);
 
   // 一次性迁移：老用户 config.batchDelivery（早中晚分批）已退役，

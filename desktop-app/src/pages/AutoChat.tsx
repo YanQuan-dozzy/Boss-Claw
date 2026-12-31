@@ -9,6 +9,7 @@
  * - 沟通信息卡（AI 跟聊引用：薪资期望/面试时间/到岗时间等人工填写）
  * - 防封号节奏限制卡（岗位间隔 / 每分动作 / 冷却 / 每日上限等 Rate Limit）
  */
+import PageHeader from '@/components/PageHeader';
 import { useEffect, useState, useMemo, useCallback, useRef, useLayoutEffect } from 'react';
 import {
   Alert, Button, Card, Input, InputNumber, Modal, Space, Switch, Tag, Tooltip, Typography, Upload, message, Progress,
@@ -41,6 +42,7 @@ import {
 // 活跃时段 / 批次休息默认值（唯一权威在 activityWindow.ts；此处仅作 UI 兜底，避免 `??` 处写字面量）
 import { DEFAULT_ACTIVE_HOURS, DEFAULT_BATCH_REST } from '@/lib/bossclaw/activityWindow';
 import { rerankPending } from '@/lib/bossclaw/priority';
+import { isExternalPending } from '@/lib/bossclaw/extensionCapture';
 import { shouldPreferStealthChannel } from '@/lib/bossclaw/engineRouting';
 import { isDeliveryClaimed } from '@/lib/bossclaw/deliveryLock';
 import { cleanTitle, cleanSalary, formatMetaLine } from '@/lib/bossclaw/jobDisplay';
@@ -209,6 +211,7 @@ export default function AutoChat() {
   const queueItems = useMemo(() => {
     return rerankPending(pending, config)
       .filter((p) => ['pending', 'approved', 'approved_queue', 'opened', 'failed', 'sent'].includes(p.status))
+      .filter((p) => !isExternalPending(p))
       .filter((p) => showSent || p.status !== 'sent');
   }, [pending, config, showSent]);
 
@@ -226,7 +229,7 @@ export default function AutoChat() {
     // 按平台优先级（数字小=靠前）串行消费：完成 P1 平台全部 approved 才切下一个平台；
     // 已停用平台（设置页取消勾选）的岗位不进入批次。
     return rerankPending(pending, config).filter(
-      (p) => (p.status === 'approved' || p.status === 'opened') && platformEnabled(config, String(p.job?.platform || 'boss') as JobPlatform)
+      (p) => (p.status === 'approved' || p.status === 'opened') && !isExternalPending(p) && platformEnabled(config, String(p.job?.platform || 'boss') as JobPlatform)
     );
   }, [pending, config]);
 
@@ -334,7 +337,7 @@ export default function AutoChat() {
     }
     // 批量只消费「已批准」岗位；待确认岗位在此页没有批准入口（工作台才有）——
     // 二者都空才是真没岗位；只有待确认时给一条显式路径：确认框内批准并开始。
-    const waitingApprove = pending.filter((p) => p.status === 'pending' && platformEnabled(config, String(p.job?.platform || 'boss') as JobPlatform));
+    const waitingApprove = pending.filter((p) => p.status === 'pending' && !isExternalPending(p) && platformEnabled(config, String(p.job?.platform || 'boss') as JobPlatform));
     if (!batchQueue.length && !waitingApprove.length) {
       message.info('没有待沟通的岗位（请先在工作台采集岗位并确认）');
       return;
@@ -439,34 +442,24 @@ export default function AutoChat() {
   const activeHoursPerDay = ((activeHoursCfg.endHour - activeHoursCfg.startHour + 24) % 24) || 24;
 
   return (
-    <main className="page" aria-label="自动沟通控制台">
+    <div className="page">
       {/* 顶部 Header 状态控制栏 */}
-      <header className="page-head">
-        <div>
-          <h1 className="page-title">
-            <MessageOutlined className="page-title-icon" aria-hidden="true" />自动沟通控制台
-          </h1>
-          <Paragraph className="page-sub">
-            真正的浏览器自动化沟通：唤起独立可见窗口，模拟真实点击「立即沟通」并发送打招呼语，逐条批量代投已确认岗位。
-          </Paragraph>
-        </div>
-        <div className="page-head-extra">
-          <Space size={8}>
-            <span className={`status-pill ${config.executionMode === 'auto' ? 'is-auto' : ''}`}>
-              <span className="led-dot" />
-              {config.executionMode === 'auto' ? '模式：全自动投递' : '模式：人工确认'}
-            </span>
-            <span className={`status-pill ${cfx?.ready ? 'is-ready' : 'is-warning'}`}>
-              <span className="led-dot" />
-              {cfx?.ready ? '隐身引擎已就绪' : '引擎未就绪'}
-            </span>
-            <span className={`status-pill ${isLockedOut(config) ? 'is-danger' : 'is-ready'}`}>
-              <span className="led-dot" />
-              {isLockedOut(config) ? '风控冷却中' : '安全监控正常'}
-            </span>
-          </Space>
-        </div>
-      </header>
+      <PageHeader icon={<MessageOutlined />} title="自动沟通">
+        <Space size={8}>
+          <span className={`status-pill ${config.executionMode === 'auto' ? 'is-auto' : ''}`}>
+            <span className="led-dot" />
+            {config.executionMode === 'auto' ? '模式：全自动投递' : '模式：人工确认'}
+          </span>
+          <span className={`status-pill ${cfx?.ready ? 'is-ready' : 'is-warning'}`}>
+            <span className="led-dot" />
+            {cfx?.ready ? '隐身引擎已就绪' : '引擎未就绪'}
+          </span>
+          <span className={`status-pill ${isLockedOut(config) ? 'is-danger' : 'is-ready'}`}>
+            <span className="led-dot" />
+            {isLockedOut(config) ? '风控冷却中' : '安全监控正常'}
+          </span>
+        </Space>
+      </PageHeader>
 
       <div className="autochat-grid">
         {/* ===== 左侧主区域 (Main Console Stage) ===== */}
@@ -474,7 +467,6 @@ export default function AutoChat() {
           {/* 隐身引擎控制卡片 */}
           <Card size="small" className="setting-card">
             <div className="autochat-control-bar">
-              <span className="autochat-control-label">隐身引擎投递控制</span>
               <div className="autochat-actions">
                 {chatRunning ? (
                   <Button type="primary" danger icon={<StopOutlined />} onClick={stop} className="btn-uniform">
@@ -622,8 +614,8 @@ export default function AutoChat() {
               <EmptyState
                 title="暂无待沟通岗位"
                 description={sentCount > 0
-                  ? `已沟通 ${sentCount} 个岗位已从队列收起，可点右上角「显示已沟通」查看或删除。`
-                  : '请先在工作台搜索采集岗位并确认加入队列。'}
+                  ? `已收起 ${sentCount} 个已沟通岗位。`
+                  : '请在工作台确认岗位。'}
               />
             ) : (
               <>
@@ -818,7 +810,6 @@ export default function AutoChat() {
                   <UsergroupAddOutlined style={{ color: 'var(--brand)' }} />
                   排除猎头岗位
                 </div>
-                <div className="setting-row__desc">自动跳过猎头招聘岗位</div>
               </div>
               <div className="setting-row__control"><Switch checked={config.excludeHeadhunters} onChange={(v) => setConfig({ excludeHeadhunters: v })} /></div>
             </div>
@@ -829,7 +820,7 @@ export default function AutoChat() {
                   <MessageOutlined style={{ color: 'var(--brand)' }} />
                   HR 回复自动跟聊
                 </div>
-                <div className="setting-row__desc">关闭后只自动发初次招呼语；HR 已有回复的会话转人工处理（跟聊监听同时停止，不会补发招呼语）</div>
+                <div className="setting-row__desc">关闭后只发首次招呼语，停止监听，HR 回复转人工。</div>
               </div>
               <div className="setting-row__control">
                 <Switch
@@ -850,7 +841,7 @@ export default function AutoChat() {
                   AI 跟聊监听
                   {watchRunning && <Tag color="processing" icon={<SyncOutlined spin />} style={{ margin: 0, borderRadius: 6 }}>监听中</Tag>}
                 </div>
-                <div className="setting-row__desc">常驻 BOSS 会话页扫描全部 HR 会话，有新消息即结合聊天记录自动回复（不占用当日投递上限）</div>
+                <div className="setting-row__desc">监听全部 BOSS 会话，结合聊天记录自动回复新消息，不占投递额度。</div>
               </div>
               <div className="setting-row__control"><Switch checked={watchRunning} onChange={(v) => { void handleToggleWatch(v); }} /></div>
             </div>
@@ -908,7 +899,7 @@ export default function AutoChat() {
             title={<><CodeOutlined style={{ color: 'var(--brand)', marginRight: 6 }} /> 沟通信息（AI 跟聊引用）</>}
           >
             <Paragraph type="secondary" style={{ margin: '0 0 8px', fontSize: 12 }}>
-              填写你要提供给 HR 的真实信息（如薪资期望、面试时间、到岗时间等）。AI 跟聊回复 HR 时会引用其中填写的内容；留空则维持原有回复风格，不承诺任何这类信息。输入后自动保存。
+              填写内容会自动保存并用于回复 HR。留空时 AI 不会承诺薪资和时间。
             </Paragraph>
             <Input.TextArea
               value={storeCommunicationInfo}
@@ -1118,6 +1109,6 @@ export default function AutoChat() {
           />
         </div>
       </div>
-    </main>
+    </div>
   );
 }

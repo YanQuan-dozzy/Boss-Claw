@@ -192,15 +192,15 @@ export function useListWindow(
   initial: number = LIST_WINDOW_INITIAL,
   step: number = LIST_WINDOW_STEP
 ) {
-  const [count, setCount] = useState(() => initialCount(total, initial));
+  // 保留用户展开的范围。空列表首次收到同步岗位时也要显示首屏。
+  const [expanded, setCount] = useState(0);
+  const count = Math.max(expanded, initialCount(total, initial));
   // 筛选 / 排序 / 展开态变化 → 回到第一屏（否则筛完只剩 3 条却仍记着 200 的窗口）
   useEffect(() => {
-    setCount(initialCount(total, initial));
-    // total 不进依赖：新增岗位不该把用户正在滚的位置打回顶部
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setCount(0);
   }, [resetKey, initial]);
 
-  const grow = useCallback(() => setCount((c) => nextCount(c, total, step)), [total, step]);
+  const grow = useCallback(() => setCount((c) => nextCount(Math.max(c, initialCount(total, initial)), total, step)), [total, step, initial]);
 
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -209,14 +209,14 @@ export function useListWindow(
     if (typeof IntersectionObserver === 'undefined') return;
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) setCount((c) => nextCount(c, total, step));
+        if (entries.some((e) => e.isIntersecting)) grow();
       },
       // 预加载边距：离底部还有 600px 就开始追加，滚动手感上没有「等待」
       { rootMargin: '600px 0px' }
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [count, total, step]);
+  }, [count, total, grow]);
 
   return {
     shown: Math.min(count, Math.max(0, total)),

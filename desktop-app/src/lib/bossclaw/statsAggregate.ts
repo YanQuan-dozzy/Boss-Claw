@@ -710,15 +710,18 @@ export function buildStatsSnapshot(input: BuildStatsInput): StatsSnapshot {
     const city = String(p.job?.location || '').trim();
     if (city) cityMap.set(city, (cityMap.get(city) || 0) + 1);
 
+    const isExt = p.source === 'extension';
     const pf = (p.job?.platform || 'boss') as JobPlatform;
-    const pfAcc = platformAcc.get(pf) || { label: platformLabel(pf), total: 0, sent: 0, failed: 0, waiting: 0, scoreSum: 0, analyzed: 0 };
+    const pfKey = isExt ? 'external' : String(pf);
+    const pfLabel = isExt ? '外部采集' : platformLabel(pf);
+    const pfAcc = platformAcc.get(pfKey) || { label: pfLabel, total: 0, sent: 0, failed: 0, waiting: 0, scoreSum: 0, analyzed: 0 };
     pfAcc.total += 1;
     if (p.status === 'sent') pfAcc.sent += 1;
     else if (p.status === 'failed') pfAcc.failed += 1;
     else if (WAITING_STATUSES.includes(p.status)) pfAcc.waiting += 1;
     // L-21：与 dimensionAvg 口径对齐（要求 v>=0）—— 原实现只用 `score !== null`，负分也被计入均分
     if (score !== null && score >= 0) { pfAcc.scoreSum += score; pfAcc.analyzed += 1; }
-    platformAcc.set(pf, pfAcc);
+    platformAcc.set(pfKey, pfAcc);
 
     const dirKey = p.runId ? runDirection.get(String(p.runId)) || '未归属方向' : '未归属方向';
     const dirAcc = directionAcc.get(dirKey) || { label: dirKey, total: 0, sent: 0, failed: 0, waiting: 0, scoreSum: 0, analyzed: 0 };
@@ -749,7 +752,7 @@ export function buildStatsSnapshot(input: BuildStatsInput): StatsSnapshot {
         const meta = STATS_FIT_LEVEL_META.find((m) => m.key === fitKey);
         bump(fitAttrAcc, fitKey, meta?.label || fitKey);
       }
-      bump(platformAttrAcc, pf, platformLabel(pf));
+      if (!isExt) bump(platformAttrAcc, pf, platformLabel(pf));
     }
   }
 
@@ -765,6 +768,7 @@ export function buildStatsSnapshot(input: BuildStatsInput): StatsSnapshot {
   for (const p of pending) {
     const sentAt = safeTs(p.sentAt);
     if (sentAt === null || sentAt < todayStart) continue;
+    if (p.source === 'extension') continue; // 外部采集岗位不计入站内投递配额
     const pf = (p.job?.platform ?? 'boss') as JobPlatform;
     if (platformEnabled(cfgForStats, pf)) todaySent += 1;
   }

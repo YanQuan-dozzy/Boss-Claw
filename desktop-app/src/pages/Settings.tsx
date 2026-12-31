@@ -1,6 +1,6 @@
 /**
  * 【主模块：设置】导航 key = 'settings'（isVisible 由 App.tsx 传入，控制可见性）
- * 子模块（settings-tabs 六个 Tab，label 见 tabItems）：
+ * 子模块（settings-tabs，label 见 tabItems）：
  * - 常规与外观（appearance：执行模式/主题/开机自启/内置浏览器标签页管理）
  * - 招聘平台（platforms：平台开关/每日目标/登录态等）
  * - 求职偏好（criteria：基础筛选条件与偏好）
@@ -9,6 +9,7 @@
  * - 数据管理（data：备份/清空本地数据等）
  * - 弹窗：新建自定义技能（createSkillOpen，触发入口在 AI / LLM 配置 tab）
  */
+import PageHeader from '@/components/PageHeader';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import {
   Alert,
@@ -39,11 +40,11 @@ import {
   BgColorsOutlined,
   ApiOutlined,
   SettingOutlined,
+  PoweroffOutlined,
   StopOutlined,
   SearchOutlined,
   ThunderboltOutlined,
   QrcodeOutlined,
-  PoweroffOutlined,
   RobotOutlined,
   DatabaseOutlined,
   FilterOutlined,
@@ -67,6 +68,7 @@ import {
   ArrowDownOutlined,
   SwapOutlined,
   BellOutlined,
+  ApartmentOutlined,
 } from '@ant-design/icons';
 import { useSettingsStore, PROVIDER_DEFAULTS } from '@/store/useSettingsStore';
 import { useAppStore, ThemeMode } from '@/store/useAppStore';
@@ -91,6 +93,8 @@ import { useRuntimeLogsStore } from '@/store/useRuntimeLogsStore';
 // 排障包：白名单 + 脱敏，导出前先给用户看清单（不含简历与密钥）
 import { buildDiagPack } from '@/lib/bossclaw/diagPack';
 import SpeechSettingsCard from '@/components/SpeechSettingsCard';
+import VectorSettingsCard from '@/components/VectorSettingsCard';
+import ExtensionSettingsCard from '@/components/ExtensionSettingsCard';
 import StorageUsageCard from '@/components/StorageUsageCard';
 import { bridgeStatus } from '@/lib/bridgeClient';
 import { electronApi } from '@/lib/electronApi';
@@ -1067,96 +1071,66 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
         </span>
       ),
       children: (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="settings-stack settings-general">
           <div className="settings-section-card">
             <div className="settings-section-header">
               <div className="settings-section-header__title">
-                <div className="section-icon-box">
-                  <RobotOutlined />
-                </div>
+                <div className="section-icon-box"><RobotOutlined /></div>
                 执行模式
               </div>
-              <Tag color={config.executionMode === 'auto' ? 'purple' : 'blue'}>
-                {config.executionMode === 'auto' ? '全自动投递' : '人工确认 (半自动)'}
-              </Tag>
             </div>
             <Segmented
-              className="setting-segmented"
-              size="large"
+              block
               value={config.executionMode === 'auto' ? 'auto' : 'review'}
               onChange={(v) => setConfig({ executionMode: v as 'auto' | 'review' })}
               options={[
-                { label: '人工确认 (半自动)', value: 'review' },
+                { label: '人工确认', value: 'review' },
                 { label: '全自动投递', value: 'auto' },
               ]}
             />
-            <Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0, fontSize: 13 }}>
+            <div className="settings-mode-hint">
               {config.executionMode === 'auto'
-                ? '全自动投递：岗位由 AI 评估符合要求后自动确认，直接进入「待投递」并按顺序发送。'
-                : '人工确认：由 AI 筛选评分后，岗位停在「待确认」，需在工作台点「确认」或「批量确认」后才进入「待投递」。'}
-            </Paragraph>
+                ? '符合条件的岗位将自动确认并依次投递。'
+                : '岗位需在工作台确认后才会进入待投递队列。'}
+            </div>
           </div>
-
 
           <div className="settings-section-card">
             <div className="settings-section-header">
               <div className="settings-section-header__title">
-                <div className="section-icon-box">
-                  <BgColorsOutlined />
-                </div>
+                <div className="section-icon-box"><BgColorsOutlined /></div>
                 界面主题
               </div>
             </div>
             <Segmented
-              className="setting-segmented"
-              size="large"
+              block
               value={theme}
               onChange={(v) => setTheme(v as ThemeMode)}
               options={THEME_OPTIONS.map((opt) => ({ label: opt.label, value: opt.key }))}
             />
-            <Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0 }}>
-              主题偏好自动持久化保存在本机 localStorage；选择「跟随系统」时将随操作系统的浅色 / 深色偏好实时切换。
-            </Paragraph>
           </div>
 
-          <div className="settings-section-card">
+          <div className="settings-section-card settings-notifications">
             <div className="settings-section-header">
               <div className="settings-section-header__title">
-                <div className="section-icon-box">
-                  <PoweroffOutlined />
-                </div>
-                开机自启动
+                <div className="section-icon-box"><BellOutlined /></div>
+                启动与通知
               </div>
-              {autostart ? <Tag color="green">已开启</Tag> : <Tag>未开启</Tag>}
             </div>
-            <div className="sg-item">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                <span className="field-label">随系统启动自动打开 BossClaw</span>
+            <div className="settings-toggle-grid">
+              <div className="sg-item">
+                <span className="field-label">开机自启动（Windows 安装版）</span>
                 <Switch
+                  aria-label="开机自启动"
                   checked={Boolean(autostart)}
                   loading={autostart === null}
                   onChange={onToggleAutostart}
                 />
               </div>
-            </div>
-            <Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0, fontSize: 13 }}>
-              开启后，Windows 登录时将自动启动 BossClaw（打包安装版生效）。配合「定时任务」可在应用保持运行时按设定时刻自动投递 / 采集 / 备份。
-            </Paragraph>
-          </div>
-
-          <div className="settings-section-card">
-            <div className="settings-section-header">
-              <div className="settings-section-header__title">
-                <div className="section-icon-box">
-                  <BellOutlined />
-                </div>
-                后台运行与通知
-              </div>
-            </div>
-            <div className="safety-grid">
               <div className="sg-item">
                 <span className="field-label">关闭窗口时收进系统托盘</span>
                 <Switch
+                  aria-label="关闭窗口时收进系统托盘"
                   checked={config.closeToTray !== false}
                   onChange={(v) => setConfig({ closeToTray: v })}
                 />
@@ -1164,6 +1138,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
               <div className="sg-item">
                 <span className="field-label">关键事件发送系统通知</span>
                 <Switch
+                  aria-label="关键事件发送系统通知"
                   checked={config.systemNotify !== false}
                   onChange={(v) => setConfig({ systemNotify: v })}
                 />
@@ -1171,15 +1146,17 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
               <div className="sg-item">
                 <span className="field-label">HR 回复提醒</span>
                 <Switch
+                  aria-label="HR 回复提醒"
                   checked={config.hrReplyNotify !== false}
                   disabled={config.systemNotify === false}
                   onChange={(v) => setConfig({ hrReplyNotify: v })}
                 />
               </div>
-              <div className="sg-item">
+              <div className="sg-item settings-quiet">
                 <span className="field-label">免打扰时段</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <Switch
+                    aria-label="免打扰时段"
                     checked={config.quietHours?.enabled === true}
                     disabled={config.systemNotify === false}
                     onChange={(v) => setConfig({
@@ -1193,6 +1170,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                   <Input
                     size="small"
                     style={{ width: 76 }}
+                    aria-label="免打扰开始时间"
                     placeholder="22:00"
                     disabled={config.quietHours?.enabled !== true}
                     value={config.quietHours?.start || '22:00'}
@@ -1204,6 +1182,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                   <Input
                     size="small"
                     style={{ width: 76 }}
+                    aria-label="免打扰结束时间"
                     placeholder="08:00"
                     disabled={config.quietHours?.enabled !== true}
                     value={config.quietHours?.end || '08:00'}
@@ -1262,19 +1241,20 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                 <div className="section-icon-box">
                   <QrcodeOutlined />
                 </div>
-                内置浏览器标签页管理
+                内置浏览器
               </div>
             </div>
-            <div className="safety-grid">
+            <div className="settings-idle-tabs">
               <div className="sg-item">
-                <span className="field-label">自动关闭闲置标签页</span>
+                <span className="field-label">自动关闭闲置后台标签页</span>
                 <Switch
+                  aria-label="自动关闭闲置后台标签页"
                   checked={config.autoCloseIdleTabs}
                   onChange={(v) => setConfig({ autoCloseIdleTabs: v })}
                 />
               </div>
               <div className="sg-item">
-                <span className="field-label">闲置关闭阈值（分钟）</span>
+                <span className="field-label">闲置时间（分钟）</span>
                 <InputNumber
                   min={1}
                   max={120}
@@ -1285,9 +1265,6 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                 />
               </div>
             </div>
-            <Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0, fontSize: 13 }}>
-              开启后，超过设定时长未被切换或导航的后台标签页将自动关闭；当前正在查看的标签页不会被关闭，且系统会自动保留至少一个标签页，保证浏览器始终可用。
-            </Paragraph>
           </div>
         </div>
       ),
@@ -1302,7 +1279,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
         </span>
       ),
       children: (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="settings-stack">
           <div className="settings-section-card">
             <div className="settings-section-header">
               <div className="settings-section-header__title">
@@ -1311,18 +1288,9 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                 </div>
                 招聘平台
               </div>
-              <Tag color="blue">多平台</Tag>
             </div>
-            <Paragraph type="secondary" style={{ marginTop: 6, marginBottom: 0, fontSize: 13 }}>
-              启用后在「工作台」搜索栏可选平台，且内置浏览器新建标签页可选对应平台首页；各平台独立在工作台
-              内置浏览器扫码/账号登录，登录态由 Electron 持久化会话自动保存，投递动作按平台语义适配。
-              <b>BOSS 直聘与其余平台一样支持自主勾选</b>：取消勾选后该平台不再参与搜索采集与自动沟通，
-              已采集岗位仍保留在队列中，重新勾选后继续处理。
-            </Paragraph>
-            <div style={{ marginTop: 6, padding: '8px 12px', background: 'var(--hover-bg)', borderRadius: 8, fontSize: 13, color: 'var(--fg-muted)' }}>
-              平台优先级（<ArrowUpOutlined style={{ fontSize: 11 }} /> <ArrowDownOutlined style={{ fontSize: 11 }} /> 调整，数字 1 = 最高优先）：
-              决定「工作台搜索栏」的平台顺序，以及多平台任务执行顺序 —— 自动沟通会<b>先完成优先级较高平台的全部
-              已确认任务，再切换下一优先级平台</b>（同级不重复，交换式调整）。
+            <div className="page-hint">
+              各平台需分别登录。优先级 1 最高，决定平台排序和自动沟通顺序。停用后保留已有岗位。
             </div>
             <div style={{ marginTop: 10 }}>
               {[...PLATFORM_IDS]
@@ -1345,7 +1313,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                 const canUp = orderIdx > 0;
                 const canDown = orderIdx < PLATFORM_IDS.length - 1;
                 return (
-                  <div key={p} className="field-group" style={{ marginTop: 10, padding: '10px 12px', border: '1px solid var(--border-color)', borderRadius: 8 }}>
+                  <div key={p} className="field-group" style={{ marginTop: 10, padding: '12px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                       <Tooltip title={lastEnabledOnly ? '至少需保留一个启用的招聘平台：请先启用其他平台，再取消本平台' : undefined}>
                         <Checkbox
@@ -1358,7 +1326,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                       </Tooltip>
                       {!enabled && <Tag style={{ marginRight: 0 }}>未启用</Tag>}
                       {lastEnabledOnly && (
-                        <Tag color="orange" style={{ marginRight: 0 }}>最后启用平台（不可取消）</Tag>
+                        <Tag color="orange" style={{ marginRight: 0 }}>至少启用一个平台</Tag>
                       )}
                       <span style={{ flex: 1 }} />
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
@@ -1417,30 +1385,16 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                         </Button>
                       )}
                     </div>
-                    <table style={{ marginTop: 8, width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-                      <thead>
-                        <tr>
-                          <th style={{ textAlign: 'left', padding: '4px 8px', color: 'var(--fg-muted)', borderBottom: '1px solid var(--border-color)' }}>模块</th>
-                          <th style={{ textAlign: 'left', padding: '4px 8px', color: 'var(--fg-muted)', borderBottom: '1px solid var(--border-color)' }}>登录状态</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <td style={{ padding: '4px 8px' }}>工作台（内置浏览器）</td>
-                          <td style={{ padding: '4px 8px' }}>
-                            <Tag color={wvLoggedIn ? 'green' : 'default'} style={{ margin: 0 }}>{wvLoggedIn ? '已登录' : '未登录'}</Tag>
-                          </td>
-                        </tr>
-                        <tr>
-                          <td style={{ padding: '4px 8px' }}>采集 / 自动沟通（Camoufox 隐身）</td>
-                          <td style={{ padding: '4px 8px' }}>
-                            <Tag color={cfxLoggedIn ? 'green' : 'default'} style={{ margin: 0 }}>
-                              {!st?.ready ? '引擎未就绪' : (cfxLoggedIn ? '已登录' : '未登录')}
-                            </Tag>
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
+                    <Space wrap size={12} style={{ marginTop: 8 }}>
+                      <span className="field-label">
+                        内置浏览器 <Tag color={wvLoggedIn ? 'green' : 'default'}>{wvLoggedIn ? '已登录' : '未登录'}</Tag>
+                      </span>
+                      <span className="field-label">
+                        Camoufox <Tag color={cfxLoggedIn ? 'green' : 'default'}>
+                          {!st?.ready ? '引擎未就绪' : (cfxLoggedIn ? '已登录' : '未登录')}
+                        </Tag>
+                      </span>
+                    </Space>
                     {meta.dailyHint && <div style={{ marginTop: 6, fontSize: 12, color: 'var(--fg-muted)' }}>{meta.dailyHint}</div>}
                     {/* 每日投递目标（多平台独立配额；上限按平台适配收窄） */}
                     <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -1458,7 +1412,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                         style={{ width: 120 }}
                       />
                       <span style={{ fontSize: 11, color: overCap ? '#d46b08' : 'var(--fg-subtle)' }}>
-                        条 / 天；0 表示不限，本平台上限 {dailyCap} 条{overCap ? `（原设置 ${storedTarget} 已超出，按上限执行）` : '（按平台侧限制 / 防封号适配）'}
+                        条 / 天，0 表示不限，平台上限 {dailyCap} 条{overCap && `（原设置 ${storedTarget} 已超出，按上限执行）`}
                       </span>
                     </div>
                   </div>
@@ -1479,7 +1433,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
         </span>
       ),
       children: (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="settings-stack">
           <div className="settings-section-card">
             <div className="settings-section-header">
               <div className="settings-section-header__title">
@@ -1946,7 +1900,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
               </div>
             </div>
             <Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0, fontSize: 13 }}>
-              以下过滤器均为确定性规则（不依赖 AI，不消耗 Token）：加入任务的岗位所在地、公司名或招聘方姓名命中黑名单（子串匹配），或岗位标题 / 卡片 / 描述文本中出现任一排除关键字，会被自动跳过、不进入「待投递」。与「目标城市」互补。
+              命中地点、公司、招聘方黑名单或排除关键词的岗位将自动跳过。
             </Paragraph>
           </div>
 
@@ -2027,12 +1981,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
               </div>
             </div>
             <Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0, fontSize: 13 }}>
-              开启后，每次「搜索采集」会自动将岗位列表向下滑动以加载更多。已入库岗位将自动根据 URL 去重跳过。
-            </Paragraph>
-            <Paragraph type="secondary" style={{ marginTop: 6, marginBottom: 0, fontSize: 13 }}>
-              两条采集通道的「加载更多」模型不同：<b>BOSS 直聘是无限加载</b>，滚动会持续追加岗位，轮数调大即可拿到远超首屏的量；
-              <b>猎聘 / 智联 / 前程无忧是真分页</b>，内置浏览器的可视化采集只采第 1 页，要多页请改用
-              Camoufox 隐身采集并在上方「搜索结果页数」里设置翻页数。
+              BOSS 直聘滚动加载并自动去重。其他平台默认只采集首页，多页采集需使用 Camoufox 设置搜索页数。
             </Paragraph>
           </div>
         </div>
@@ -2048,7 +1997,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
         </span>
       ),
       children: (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="settings-stack">
           <div className="settings-section-card">
             <div className="settings-section-header">
               <div className="settings-section-header__title">
@@ -2068,8 +2017,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
             </div>
 
             <div className="model-mgr-tip">
-              配置 API Key 即可添加更多可用模型。已保存的模型可随时切换，切换后所有 AI 功能立即使用新模型；
-              每套配置的端点与 Key 互相独立，不会互相覆盖。
+              切换模型后，所有 AI 功能立即使用新配置。
             </div>
 
             <Table<ModelProfile>
@@ -2209,7 +2157,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
             )}
 
             <Paragraph type="secondary" style={{ marginTop: 14, marginBottom: 0, fontSize: 13 }}>
-              🔒 API Key 保存在本机 localStorage（<strong>明文存储，应用未做额外加密</strong>），仅用于直连你在上方配置的模型服务商，绝不会上传至第三方服务器；请避免在共用设备上使用。未配置时职业画像与岗位匹配将自动回退到本地规则初稿。
+              API Key 在本机<strong>明文存储</strong>，用于直连所选模型服务商，请避免在共用设备上使用。未配置时使用本地规则。
             </Paragraph>
           </div>
 
@@ -2240,9 +2188,9 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                 <ThunderboltOutlined />
               </div>
               <div className="ai-cache-banner__content">
-                <div className="ai-cache-banner__title">智能本地结果缓存与 Context 节约</div>
+                <div className="ai-cache-banner__title">本地结果缓存</div>
                 <div className="ai-cache-banner__desc">
-                  职业画像、岗位分析与求职招呼语生成结果均保存在本机（<strong>明文存储</strong>）。相同输入（简历/画像/岗位/提示词均未变）时<strong>直接复用缓存（0 延迟、0 Token 计费）</strong>；更新简历或提示词后将自动重新计算生成。
+                  画像、岗位分析和招呼语在本机<strong>明文存储</strong>。输入相同时复用缓存，修改后重新生成。
                 </div>
               </div>
             </div>
@@ -2411,12 +2359,9 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
                 </div>
                 AI 技能（Skills 层）
               </div>
-              <Tag color="purple">运行时启用</Tag>
             </div>
             <Paragraph type="secondary" style={{ marginTop: 0, marginBottom: 12, fontSize: 13 }}>
-              调用 AI 时按任务作用域自动注入已启用的技能指令。
-              关闭某技能后，对应 AI 调用的增强约束不再注入；开关变化会使相关 AI 缓存自动失效，下次调用按新状态重新生成。
-              支持导入标准 SKILL.md（frontmatter + 正文）或手动新建自定义技能，自定义技能保存在本机用户数据目录。
+              启用的技能会用于对应任务，更改后相关 AI 缓存失效。支持新建技能或导入 SKILL.md。
             </Paragraph>
             {skills.map((sk) => (
               <div key={sk.id} className="sg-item" style={{ marginBottom: 10 }}>
@@ -2484,14 +2429,14 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
         </span>
       ),
       children: (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="settings-stack">
           <div className="settings-section-card">
             <div className="settings-section-header">
               <div className="settings-section-header__title">
                 <div className="section-icon-box">
                   <ThunderboltOutlined />
                 </div>
-                内置浏览器底座引擎
+                内置浏览器引擎
               </div>
               <Tag color={config.engineMode === 'webview' ? 'blue' : engineReady ? 'green' : 'orange'}>
                 {config.engineMode === 'webview' ? 'WebView（默认）' : engineReady ? '引擎就绪' : '未就绪'}
@@ -2519,18 +2464,8 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
               ]}
             />
             <Paragraph type="secondary" style={{ marginTop: 10, marginBottom: 0, fontSize: 13 }}>
-              可在三种引擎间切换：WebView 为 Electron 原生底座；CloakBrowser 与 Camoufox 为可选隐身增强（降低误判机器人概率）。切换后需刷新工作台生效。
+              切换引擎后请刷新工作台。
             </Paragraph>
-
-            {config.engineMode === 'webview' && (
-              <Alert
-                type="info"
-                showIcon
-                style={{ borderRadius: 8, marginTop: 14 }}
-                message="当前使用默认 WebView 引擎"
-                description="内置浏览器使用 Electron <webview> 加载 BOSS 直聘，无需额外依赖，登录态由 WebContents 会话自动持久化。"
-              />
-            )}
 
             {config.engineMode === 'cloak' && (
               <div className="field-group" style={{ marginTop: 14 }}>
@@ -2593,8 +2528,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
               </div>
               {config.engineMode !== 'camoufox' && (
                 <Paragraph type="secondary" style={{ margin: '0 0 10px', fontSize: 12 }}>
-                  下列参数暂不生效（当前引擎不是 Camoufox）。搜索结果页数只在切换为 Camoufox 并使用隐身采集时生效；
-                  内置浏览器的可视化采集不分页 —— BOSS 靠页内滚动持续加载，猎聘 / 智联 / 前程无忧只采第 1 页。
+                  以下参数仅在使用 Camoufox 隐身采集时生效。
                 </Paragraph>
               )}
               <div className="setting-actions" style={{ marginBottom: 12 }}>
@@ -2730,6 +2664,28 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
     },
 
     {
+      key: 'local',
+      label: (
+        <span>
+          <ApartmentOutlined style={{ marginRight: 6 }} />
+          本地能力
+        </span>
+      ),
+      children: <VectorSettingsCard active={settingsTab === 'local'} />,
+    },
+
+    {
+      key: 'extension',
+      label: (
+        <span>
+          <GlobalOutlined style={{ marginRight: 6 }} />
+          浏览器扩展
+        </span>
+      ),
+      children: <ExtensionSettingsCard active={settingsTab === 'extension'} />,
+    },
+
+    {
       key: 'data',
       label: (
         <span>
@@ -2738,7 +2694,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
         </span>
       ),
       children: (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="settings-stack">
           <div className="settings-section-card">
             <div className="settings-section-header">
               <div className="settings-section-header__title">
@@ -2796,8 +2752,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
               <input ref={importRef} type="file" accept=".json" hidden onChange={onImport} />
             </div>
             <Paragraph type="secondary" style={{ marginTop: 14, marginBottom: 0, fontSize: 13 }}>
-              数据（简历、画像、投递方向、任务记录、偏好设置）全量保存在本机浏览器 localStorage。建议定期导出 JSON 文件备份。
-              模拟面试记录是独立的主进程文件（userData/mock-interview/），不随 JSON 备份导出，请用「导出面试记录」单独备份。
+              JSON 备份不包含模拟面试，请单独导出面试记录。
             </Paragraph>
           </div>
 
@@ -2840,8 +2795,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
               当前导出目录：{qualifiedJobsDir || '（未设置，保存时弹出系统对话框选择）'}
             </Paragraph>
             <Paragraph type="secondary" style={{ marginTop: 10, marginBottom: 0, fontSize: 13 }}>
-              从工作台岗位队列中，把分析评分<strong>≥ 推荐岗位分（minScore）</strong>的达标岗位写入本地磁盘。
-              每个自然日一个文件（bossclaw-qualified-jobs-YYYY-MM-DD.json）；同一天重复点击只追新增并去重，当日数据累积完整，不跨天重算、不删除。
+              导出评分达到推荐分的岗位。每天一个 JSON 文件，当天重复导出仅追加新岗位。
             </Paragraph>
           </div>
 
@@ -2878,8 +2832,7 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
               当前备份目录：{backupDir || '（默认 userData/backup）'}
             </Paragraph>
             <Paragraph type="secondary" style={{ marginTop: 10, marginBottom: 0, fontSize: 13 }}>
-              岗位信息、简历、登录/会话相关持久内容与日志信息将<strong>每 5 分钟</strong>自动备份到该目录；
-              内容未变化则不重写文件（脏检查）。localStorage 仍为主存储，仅当其缺失/被清空时，才从本地备份文件恢复。
+              每 5 分钟备份变更的岗位、简历、登录会话和日志，请妥善保管。
             </Paragraph>
           </div>
         </div>
@@ -2889,40 +2842,30 @@ export default function Settings({ isVisible = true }: { isVisible?: boolean }) 
 
   return (
     <div className="page">
-      <div className="page-head" style={{ marginBottom: 16 }}>
-        <div>
-          <h1 className="page-title">
-            <SettingOutlined className="page-title-icon" />
-            设置中心
-          </h1>
-          <p className="page-sub">
-            偏好设置、LLM 大模型接入、求职过滤规则与数据备份。所有数据均安全保存在本机。
-          </p>
-        </div>
-
-        {/* 顶部快速状态指示 */}
+      <PageHeader icon={<SettingOutlined />} title="设置中心">
         <div className="settings-header-chips">
           <span className="setting-chip is-active">
             <RobotOutlined />
-            模式: {config.executionMode === 'auto' ? '全自动' : '人工确认'}
+            {config.executionMode === 'auto' ? '全自动' : '人工确认'}
           </span>
           <span className={`setting-chip ${llmReady ? 'is-active' : ''}`}>
             <RobotOutlined />
-            {llmReady ? `${config.model.provider}` : 'LLM未接入'}
+            {llmReady ? `${config.model.provider}` : 'AI 未接入'}
           </span>
           <span className="setting-chip is-active">
             <ThunderboltOutlined />
-            引擎: {config.engineMode}
+            引擎 {config.engineMode}
           </span>
           <span className={`setting-chip ${bridge?.ok ? 'is-active' : ''}`}>
             <ApiOutlined />
-            OpenClaw: {bridge?.ok ? '连通' : '断开'}
+            OpenClaw {bridge?.ok ? '已连接' : '未连接'}
           </span>
         </div>
-      </div>
+      </PageHeader>
 
       <Tabs
         className="settings-tabs"
+        tabBarGutter={0}
         activeKey={settingsTab}
         onChange={(k) => setSettingsTab(k as SettingsTabKey)}
         items={tabItems}

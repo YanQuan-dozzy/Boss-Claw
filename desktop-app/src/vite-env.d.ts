@@ -172,6 +172,32 @@ interface ElectronBridgeApi {
   mockInterviewVoiceUsage?: () => Promise<unknown>;
   mockInterviewVoiceClear?: () => Promise<unknown>;
   onMockInterviewSpeechProgress?: (callback: (progress: unknown) => void) => () => void;
+  // 本地向量模型（可选包：模型下载 / 索引同步 / 检索；索引存 userData/vector/）
+  vectorStatus?: () => Promise<unknown>;
+  vectorInstall?: (opts?: { local?: boolean; sourceDir?: string }) => Promise<{ ok: boolean; bytes?: number; canceled?: boolean; error?: string }>;
+  vectorCancel?: () => Promise<{ ok: boolean; canceled?: boolean; error?: string }>;
+  vectorRemove?: () => Promise<{ ok: boolean; error?: string }>;
+  vectorResetIndex?: (collection?: string) => Promise<{ ok: boolean; error?: string }>;
+  vectorSync?: (payload: unknown) => Promise<unknown>;
+  vectorSearch?: (payload: unknown) => Promise<unknown>;
+  vectorRank?: (payload: unknown) => Promise<unknown>;
+  onVectorProgress?: (callback: (progress: unknown) => void) => () => void;
+  // 浏览器扩展本地桥（A1 只读采集）
+  extensionStatus?: () => Promise<unknown>;
+  extensionSetEnabled?: (enabled: boolean) => Promise<unknown>;
+  extensionSetWhitelist?: (list: string[]) => Promise<unknown>;
+  extensionPairCode?: () => Promise<unknown>;
+  extensionRevoke?: () => Promise<unknown>;
+  extensionInbox?: () => Promise<unknown>;
+  extensionAckInbox?: (ids: string[]) => Promise<unknown>;
+  extensionRemoveInbox?: (id: string) => Promise<unknown>;
+  extensionClearInbox?: () => Promise<unknown>;
+  onExtensionCaptured?: (callback: (item: unknown) => void) => () => void;
+  onExtensionStatus?: (callback: (status: unknown) => void) => () => void;
+  onExtensionSyncRequest?: (callback: (req: { id: string; items: unknown }) => void) => () => void;
+  extensionSyncReply?: (id: string, result: unknown) => Promise<unknown>;
+  onExtensionMatchRequest?: (callback: (req: { id: string; job: Record<string, unknown> }) => void) => () => void;
+  extensionMatchReply?: (id: string, result: unknown) => Promise<unknown>;
 }
 
 interface Window {

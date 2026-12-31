@@ -360,6 +360,10 @@ export interface RecallResult {
   /** 索引里参与本次召回的题目数 */
   poolSize: number;
   tookMs: number;
+  /** 召回方式：bm25 = 纯关键词；hybrid = BM25 + 本地向量 RRF 融合（仅标注，不改变候选结构） */
+  mode?: 'bm25' | 'hybrid';
+  /** 混合召回时向量侧命中的条数（观测用） */
+  vectorHits?: number;
 }
 
 /** 长术语短语加成：连续 2 个 bigram（3 字）→ ×1.2，3 个及以上（≥4 字）→ ×1.5 */

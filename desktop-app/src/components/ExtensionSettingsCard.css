@@ -1,0 +1,48 @@
+.extension-settings {
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.extension-settings .settings-section-header,
+.extension-settings .settings-section-header__title,
+.ext-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.extension-settings .ant-tag { margin-inline-end: 0; }
+.extension-settings .ant-alert { margin-bottom: 14px; }
+.extension-settings strong { font-size: 14px; font-weight: 600; }
+.ext-row > img + .ext-grow strong { font-size: 17px; }
+.ext-grow { min-width: 0; flex: 1 1 200px; }
+.extension-settings p { color: var(--fg-muted); margin: 4px 0 0; }
+.ext-note .anticon, .ext-empty .anticon { color: var(--brand); margin-right: 4px; }
+.extension-settings .ext-note { margin-top: 12px; font-size: 12px; }
+.ext-guide, .ext-pair, .ext-inbox .ext-row {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+.ext-guide summary { cursor: pointer; color: var(--brand); font-weight: 600; }
+.ext-guide ol { padding-inline-start: 20px; margin: 10px 0; }
+.ext-guide li + li { margin-top: 6px; }
+.ext-guide code { font-family: var(--font-mono, monospace); }
+.ext-guide textarea { margin-block: 10px; }
+.ext-addresses { margin-inline-start: 4px; }
+.ext-code {
+  background: var(--accent-soft);
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-top: 14px;
+  column-gap: 20px;
+}
+.extension-settings .ext-digits {
+  font: 700 23px/1.4 var(--font-mono, monospace);
+  letter-spacing: 4px;
+  color: var(--fg);
+}
+.ext-digits .ant-typography-copy { font-size: 15px; }
+.ext-inbox { max-height: 230px; overflow: auto; }
+.extension-settings .ext-empty { margin-top: 12px; }

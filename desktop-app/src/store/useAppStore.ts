@@ -82,7 +82,7 @@ export const ACTION_SOURCE_PRIORITY: Record<string, number> = {
 };
 
 /** 设置页分区 key（与 Settings.tsx 的 Tabs items 一一对应，唯一权威） */
-export type SettingsTabKey = 'appearance' | 'platforms' | 'criteria' | 'llm' | 'engine' | 'speech' | 'data';
+export type SettingsTabKey = 'appearance' | 'platforms' | 'criteria' | 'llm' | 'engine' | 'speech' | 'local' | 'extension' | 'data';
 
 interface AppState {
   theme: ThemeMode;

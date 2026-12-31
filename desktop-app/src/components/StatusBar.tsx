@@ -60,6 +60,7 @@ export default memo(function StatusBar() {
     let skipped = 0;
     let awaiting = 0;
     for (const p of pending) {
+      if (p.externalAppliedAt) continue;
       if (p.status === 'sent') sent += 1;
       else if (p.status === 'skipped') skipped += 1;
       else if (p.status === 'pending' || p.status === 'approved_queue' || p.status === 'approved') awaiting += 1;

@@ -10,6 +10,11 @@
 import type { MockIndexEntry, MockSession } from './bossclaw/mockInterviewTypes';
 import type { QueueFilePayload } from './bossclaw/queueTypes';
 import type { BankMeta, BankQuestion } from './bossclaw/mockInterviewBank';
+import {
+  normalizeExtensionStatus,
+  type CapturedJob,
+  type ExtensionStatus,
+} from './bossclaw/extensionCapture';
 import type {
   AsrResult,
   ClonedVoice,
@@ -21,6 +26,13 @@ import type {
   TtsStreamResult,
   VoicePackProbe,
 } from './bossclaw/mockInterviewVoice';
+import type {
+  VectorCollection,
+  VectorProgress,
+  VectorSearchResult,
+  VectorStatus,
+  VectorSyncResult,
+} from './bossclaw/localVector';
 
 export interface CamoufoxApiStatus {
   python?: boolean;
@@ -1076,6 +1088,228 @@ export const electronApi = {
         return { ok: false, error: (e as Error).message };
       }
     },
+  },
+
+  // ===== 浏览器扩展本地桥（A1 只读采集）=====
+  ext: {
+    status: async (): Promise<ExtensionStatus | null> => {
+      try {
+        const fn = api().extensionStatus;
+        if (!fn) return null;
+        const r = (await fn()) as Record<string, unknown>;
+        if (!r || r.ok === false) return null;
+        return normalizeExtensionStatus(r);
+      } catch {
+        return null;
+      }
+    },
+    setEnabled: async (enabled: boolean): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const fn = api().extensionSetEnabled;
+        if (!fn) return { ok: false, error: '浏览器扩展仅桌面端可用' };
+        const r = (await fn(enabled)) as { ok?: boolean; error?: string };
+        return { ok: r?.ok !== false, error: r?.error };
+      } catch (e) {
+        return { ok: false, error: (e as Error).message };
+      }
+    },
+    setWhitelist: async (list: string[]): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const fn = api().extensionSetWhitelist;
+        if (!fn) return { ok: false, error: '浏览器扩展仅桌面端可用' };
+        const r = (await fn(list)) as { ok?: boolean; error?: string };
+        return { ok: r?.ok !== false, error: r?.error };
+      } catch (e) {
+        return { ok: false, error: (e as Error).message };
+      }
+    },
+    pairCode: async (): Promise<{ ok: boolean; code?: string; expiresAt?: number; ttlMs?: number; error?: string }> => {
+      try {
+        const fn = api().extensionPairCode;
+        if (!fn) return { ok: false, error: '浏览器扩展仅桌面端可用' };
+        const r = (await fn()) as { ok?: boolean; code?: string; expiresAt?: number; ttlMs?: number; error?: string };
+        return { ok: Boolean(r?.ok), code: r?.code, expiresAt: r?.expiresAt, ttlMs: r?.ttlMs, error: r?.error };
+      } catch (e) {
+        return { ok: false, error: (e as Error).message };
+      }
+    },
+    revoke: async (): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const fn = api().extensionRevoke;
+        if (!fn) return { ok: false, error: '浏览器扩展仅桌面端可用' };
+        const r = (await fn()) as { ok?: boolean; error?: string };
+        return { ok: r?.ok !== false, error: r?.error };
+      } catch (e) {
+        return { ok: false, error: (e as Error).message };
+      }
+    },
+    inbox: async (): Promise<CapturedJob[]> => {
+      try {
+        const fn = api().extensionInbox;
+        if (!fn) return [];
+        const r = (await fn()) as { ok?: boolean; items?: unknown[] };
+        return r?.ok ? ((r.items || []) as CapturedJob[]) : [];
+      } catch {
+        return [];
+      }
+    },
+    ackInbox: async (ids: string[]): Promise<boolean> => {
+      try {
+        const fn = api().extensionAckInbox;
+        if (!fn) return false;
+        const r = (await fn(ids)) as { ok?: boolean };
+        return r?.ok !== false;
+      } catch {
+        return false;
+      }
+    },
+    removeInbox: async (id: string): Promise<boolean> => {
+      try {
+        const fn = api().extensionRemoveInbox;
+        if (!fn) return false;
+        const r = (await fn(id)) as { ok?: boolean };
+        return r?.ok !== false;
+      } catch {
+        return false;
+      }
+    },
+    clearInbox: async (): Promise<boolean> => {
+      try {
+        const fn = api().extensionClearInbox;
+        if (!fn) return false;
+        const r = (await fn()) as { ok?: boolean };
+        return r?.ok !== false;
+      } catch {
+        return false;
+      }
+    },
+    onCaptured: (cb: (item: unknown) => void): (() => void) => (api().onExtensionCaptured || noopUnsub)(cb),
+    onStatus: (cb: (status: unknown) => void): (() => void) => (api().onExtensionStatus || noopUnsub)(cb),
+    onSyncRequest: (cb: (req: { id: string; items: unknown }) => void): (() => void) =>
+      (api().onExtensionSyncRequest || noopUnsub)(cb),
+    syncReply: async (id: string, result: unknown) => {
+      try { await api().extensionSyncReply?.(id, result); } catch { /* 主进程超时后插件会重试 */ }
+    },
+    // 侧栏「匹配参考」：主进程转来岗位 → 渲染层算完回传（只读，不落缓存）
+    onMatchRequest: (cb: (req: { id: string; job: Record<string, unknown> }) => void): (() => void) =>
+      (api().onExtensionMatchRequest || noopUnsub)(cb),
+    matchReply: async (id: string, result: unknown): Promise<boolean> => {
+      try {
+        const fn = api().extensionMatchReply;
+        if (!fn) return false;
+        const r = (await fn(id, result)) as { ok?: boolean };
+        return r?.ok !== false;
+      } catch {
+        return false;
+      }
+    },
+  },
+
+  // ===== 本地向量模型（可选包：bge-small-zh-v1.5 quantized；索引存 <userData>/vector/）=====
+  // 统一降级：API 缺失 / 未装包 / 运行时失败一律返回 {ok:false}，调用方回退关键词检索。
+  vector: {
+    status: async (): Promise<VectorStatus> => {
+      try {
+        const fn = api().vectorStatus;
+        if (!fn) return { ok: false, installed: false, installing: false, error: '本地向量仅桌面端可用' };
+        const r = (await fn()) as Partial<VectorStatus> | undefined;
+        if (!r || typeof r !== 'object') return { ok: false, installed: false, installing: false, error: '向量状态返回异常' };
+        return { ...r, ok: Boolean(r.ok), installed: Boolean(r.installed), installing: Boolean(r.installing) } as VectorStatus;
+      } catch (e) {
+        return { ok: false, installed: false, installing: false, error: (e as Error).message };
+      }
+    },
+    install: async (opts?: { local?: boolean; sourceDir?: string }): Promise<{ ok: boolean; bytes?: number; canceled?: boolean; error?: string }> => {
+      try {
+        const fn = api().vectorInstall;
+        if (!fn) return { ok: false, error: '本地向量仅桌面端可用' };
+        const r = await fn(opts || {});
+        return { ok: Boolean(r?.ok), bytes: r?.bytes, canceled: r?.canceled, error: r?.error };
+      } catch (e) {
+        return { ok: false, error: (e as Error).message };
+      }
+    },
+    cancel: async (): Promise<{ ok: boolean; canceled?: boolean; error?: string }> => {
+      try {
+        const fn = api().vectorCancel;
+        if (!fn) return { ok: false, error: '本地向量仅桌面端可用' };
+        const r = await fn();
+        return { ok: Boolean(r?.ok), canceled: r?.canceled, error: r?.error };
+      } catch (e) {
+        return { ok: false, error: (e as Error).message };
+      }
+    },
+    remove: async (): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const fn = api().vectorRemove;
+        if (!fn) return { ok: false, error: '本地向量仅桌面端可用' };
+        const r = await fn();
+        return { ok: Boolean(r?.ok), error: r?.error };
+      } catch (e) {
+        return { ok: false, error: (e as Error).message };
+      }
+    },
+    resetIndex: async (collection?: VectorCollection): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const fn = api().vectorResetIndex;
+        if (!fn) return { ok: false, error: '本地向量仅桌面端可用' };
+        const r = await fn(collection || '');
+        return { ok: Boolean(r?.ok), error: r?.error };
+      } catch (e) {
+        return { ok: false, error: (e as Error).message };
+      }
+    },
+    sync: async (payload: {
+      collection: VectorCollection;
+      plan?: boolean;
+      items: Array<{ id: string; hash: string; text?: string }>;
+    }): Promise<VectorSyncResult> => {
+      try {
+        const fn = api().vectorSync;
+        if (!fn) return { ok: false, code: 'unavailable', error: '本地向量仅桌面端可用' };
+        const r = (await fn(payload)) as Partial<VectorSyncResult> | undefined;
+        if (!r || typeof r !== 'object') return { ok: false, error: '向量索引返回异常' };
+        return { ...r, ok: Boolean(r.ok) } as VectorSyncResult;
+      } catch (e) {
+        return { ok: false, error: (e as Error).message };
+      }
+    },
+    search: async (payload: {
+      collection: VectorCollection;
+      query?: string;
+      text?: string;
+      candidateIds?: string[];
+      excludeId?: string;
+      topK?: number;
+    }): Promise<VectorSearchResult> => {
+      try {
+        const fn = api().vectorSearch;
+        if (!fn) return { ok: false, hits: [], code: 'unavailable', error: '本地向量仅桌面端可用' };
+        const r = (await fn(payload)) as Partial<VectorSearchResult> | undefined;
+        if (!r || typeof r !== 'object') return { ok: false, hits: [], error: '向量检索返回异常' };
+        return { ...r, ok: Boolean(r.ok), hits: Array.isArray(r.hits) ? r.hits : [] } as VectorSearchResult;
+      } catch (e) {
+        return { ok: false, hits: [], error: (e as Error).message };
+      }
+    },
+    /** 全量相似度（不截断 topK）：供工作台「大致匹配度」三档分档，返回所有候选 id+余弦分 */
+    rank: async (payload: {
+      collection: VectorCollection;
+      text: string;
+      candidateIds?: string[];
+    }): Promise<VectorSearchResult> => {
+      try {
+        const fn = api().vectorRank;
+        if (!fn) return { ok: false, hits: [], code: 'unavailable', error: '本地向量仅桌面端可用' };
+        const r = (await fn(payload)) as Partial<VectorSearchResult> | undefined;
+        if (!r || typeof r !== 'object') return { ok: false, hits: [], error: '向量检索返回异常' };
+        return { ...r, ok: Boolean(r.ok), hits: Array.isArray(r.hits) ? r.hits : [] } as VectorSearchResult;
+      } catch (e) {
+        return { ok: false, hits: [], error: (e as Error).message };
+      }
+    },
+    onProgress: (cb: (p: VectorProgress) => void): (() => void) =>
+      (api().onVectorProgress || noopUnsub)((p: unknown) => cb(p as VectorProgress)),
   },
 
   ipc: {

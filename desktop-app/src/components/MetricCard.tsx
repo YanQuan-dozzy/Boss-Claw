@@ -1,3 +1,5 @@
+import { Tooltip } from 'antd';
+import { InfoCircleOutlined } from '@ant-design/icons';
 import React, { useEffect, useRef, useState } from 'react';
 
 interface MetricCardProps {
@@ -6,7 +8,7 @@ interface MetricCardProps {
   suffix?: string;
   type?: 'default' | 'success-rate' | 'pending' | 'remaining';
   icon?: React.ReactNode;
-  subText?: string;
+  detail?: string;
 }
 
 // 数字递增动画 Hook
@@ -47,15 +49,13 @@ function useAnimatedCount(targetValue: number, duration: number = 600) {
   return displayValue;
 }
 
-
-
 export const MetricCard: React.FC<MetricCardProps> = ({
   title,
   value,
   suffix = '',
   type = 'default',
   icon,
-  subText,
+  detail,
 }) => {
   const count = useAnimatedCount(value);
   const displaySuffix = suffix || (type === 'success-rate' ? '%' : '');
@@ -63,7 +63,14 @@ export const MetricCard: React.FC<MetricCardProps> = ({
   return (
     <div className={`metric-card metric-card--${type}`}>
       <div className="metric-card__header">
-        <span className="metric-card__title">{title}</span>
+        <span className="metric-card__title">
+          {title}
+          {detail && (
+            <Tooltip title={detail}>
+              <InfoCircleOutlined tabIndex={0} aria-label={detail} />
+            </Tooltip>
+          )}
+        </span>
         {icon && <span className="metric-card__icon">{icon}</span>}
       </div>
 
@@ -73,8 +80,6 @@ export const MetricCard: React.FC<MetricCardProps> = ({
           {displaySuffix && <span className="metric-card__suffix">{displaySuffix}</span>}
         </div>
       </div>
-
-      {subText && <div className="metric-card__sub">{subText}</div>}
     </div>
   );
 };

@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "BossClaw 求职助手（采集与网申辅助）",
+  "version": "0.3.0",
+  "description": "在侧栏采集岗位、查看匹配参考、管理求职记录。可独立使用，也可连接 BossClaw 桌面端。网申仅在审阅后填入，不提交、不自动投递。",
+  "icons": { "128": "icon.png" },
+  "permissions": [
+    "storage",
+    "activeTab",
+    "sidePanel",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "action": {
+    "default_icon": "icon.png",
+    "default_title": "打开 BossClaw 求职助手"
+  },
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ]
+}

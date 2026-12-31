@@ -6,6 +6,7 @@
  * - 一键生成分批模板（BATCH_TEMPLATES：早/午/晚三条「限量投递」；上限 BATCH_TEMPLATE_LIMIT=40）
  * - 新建/编辑任务弹窗（DraftTask 表单：名称/动作/时间/周几/平台/每轮上限）
  */
+import PageHeader from '@/components/PageHeader';
 import { useState } from 'react';
 import {
   Button, Card, Input, InputNumber, Modal, Select, Space, Switch, Tag, TimePicker, Typography, message,
@@ -34,10 +35,10 @@ const ACTION_META: Record<ScheduleAction, { label: string; color: string; icon: 
     label: '定时投递',
     color: 'green',
     icon: <RocketOutlined />,
-    desc: '到点启动一次批量自动投递，可限定平台与单轮上限（受冷却/每日上限/首条验收等安全规则约束）。',
+    desc: '按平台和单轮上限自动投递',
   },
-  collect: { label: '定时采集', color: 'blue', icon: <SearchOutlined />, desc: '到点自动执行搜索采集并入库岗位（需工作台引擎可用）。' },
-  backup: { label: '定时备份', color: 'orange', icon: <SaveOutlined />, desc: '到点把 localStorage（岗位/简历/日志）备份到所选备份目录；内容不变不重写。' },
+  collect: { label: '定时采集', color: 'blue', icon: <SearchOutlined />, desc: '自动搜索并保存岗位，需登录目标平台' },
+  backup: { label: '定时备份', color: 'orange', icon: <SaveOutlined />, desc: '将变更的数据写入本地备份目录' },
 };
 
 /** 「一键生成」分批模板：早 / 午 / 晚 三条限量投递任务 */
@@ -207,23 +208,17 @@ export default function ScheduleTasks() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">
-            <ScheduleOutlined className="page-title-icon" />定时任务
-          </h1>
-          <p className="page-sub">按设定的时刻自动触发「投递 / 采集 / 备份」，需保持应用运行（最小化也生效）。早中晚分批现由多条「限量定时投递」表达。</p>
-        </div>
-        <div className="page-head-extra">
-          <Button type="primary" className="btn-uniform" icon={<PlusOutlined />} onClick={onOpenNew}>
-            新建定时任务
-          </Button>
-        </div>
-      </div>
+      <PageHeader icon={<ScheduleOutlined />} title="定时任务">
+        <span className="page-hint">请保持应用运行，可最小化</span>
+        <Button type="primary" className="btn-uniform" icon={<PlusOutlined />} onClick={onOpenNew}>
+          新建定时任务
+        </Button>
+      </PageHeader>
 
       <Card
         size="small"
         style={{ marginBottom: 16 }}
+        extra={<span className="page-hint">仍受每日上限、冷却及首条验收限制</span>}
         title={
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <ThunderboltOutlined style={{ color: 'var(--brand)' }} />
@@ -231,15 +226,12 @@ export default function ScheduleTasks() {
           </div>
         }
       >
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
-          <Paragraph type="secondary" style={{ margin: 0, maxWidth: 620, fontSize: 13 }}>
-            分批投递 = 把一天的投递量分散到多个时刻，各自触发一轮<b>限量</b>投递，避免单次批量触发平台风控。
-            点击右侧按钮一键创建「早间 09:00 / 午间 13:00 / 晚间 18:00」三条任务（默认每轮 40 条、全部启用平台），
-            随后可在列表中按需编辑时刻、每轮上限与目标平台；执行仍受每日上限、冷却与首条验收等安全规则约束。
-          </Paragraph>
-          <Button className="btn-uniform" icon={<RocketOutlined />} onClick={onGenerateBatch}>
-            一键创建 早/午/晚 三条投递任务
-          </Button>
+        <div className="schedule-template">
+          <Space size={8} wrap>
+            {BATCH_TEMPLATES.map(({ time }) => <Tag key={time}>{time}</Tag>)}
+            <span>每天 {BATCH_TEMPLATES.length} 轮，每轮最多 {BATCH_TEMPLATE_LIMIT} 条，覆盖全部已启用平台</span>
+          </Space>
+          <Button icon={<RocketOutlined />} onClick={onGenerateBatch}>创建并启用 {BATCH_TEMPLATES.length} 个任务</Button>
         </div>
       </Card>
 
@@ -254,11 +246,7 @@ export default function ScheduleTasks() {
         extra={<Text type="secondary" style={{ fontSize: 12 }}>{entries.length} 项</Text>}
       >
         {entries.length === 0 ? (
-          <EmptyState
-            title="尚未创建定时任务"
-            description="点击右上角「新建定时任务」，设定投递 / 采集 / 备份的触发时刻、目标平台与频率"
-            action={<Button type="primary" icon={<PlusOutlined />} onClick={onOpenNew}>新建定时任务</Button>}
-          />
+          <EmptyState title="暂无定时任务" description="可定时投递、采集岗位或备份数据。" />
         ) : (
           <div>
             {entries.map((e) => {
@@ -306,14 +294,6 @@ export default function ScheduleTasks() {
         )}
       </Card>
 
-      <Card size="small">
-        <Paragraph type="secondary" style={{ margin: 0, fontSize: 13 }}>
-          说明：定时任务依赖应用保持运行（最小化仍触发，窗口关闭则不执行）。「定时投递」复用现有自动投递引擎的全部安全规则
-          （冷却、每日上限、首条验收、风控交人工），任务可圈定目标平台并设「单轮上限」——达到上限即结束本轮，等下一个触发时刻再启动，
-          由此实现分时分批投递；「定时采集」按任务平台逐个执行（需对应平台已登录）；「定时备份」写入你设置的本地备份目录（内容未变化不重写文件）。
-        </Paragraph>
-      </Card>
-
       <Modal
         title={editingId ? '编辑定时任务' : '新建定时任务'}
         open={open}
@@ -352,7 +332,7 @@ export default function ScheduleTasks() {
                 mode="multiple"
                 allowClear
                 style={{ width: '100%' }}
-                placeholder="留空 = 全部已启用平台（也可预设未启用平台，启用后自动生效）"
+                placeholder="默认全部已启用平台"
                 value={draft.platforms}
                 onChange={(v) => patchDraft({ platforms: v as JobPlatform[] })}
                 options={platformOptions}
@@ -372,7 +352,7 @@ export default function ScheduleTasks() {
                 onChange={(v) => patchDraft({ limitPerRun: Math.max(0, Number(v) || 0) })}
               />
               <Paragraph type="secondary" style={{ marginTop: 6, marginBottom: 0, fontSize: 12 }}>
-                &gt;0 时，到点触发后成功沟通满该条数即自动结束本轮，等待下一次触发时刻；0 表示不限（跑完队列或触达每日上限等安全规则为止）。配合多个时刻即构成「分批投递」。
+                按成功沟通次数计，0 表示单轮不限。仍受每日上限、冷却和首条验收限制。
               </Paragraph>
             </div>
           )}
@@ -404,7 +384,7 @@ export default function ScheduleTasks() {
             <Switch checked={draft.enabled} onChange={(v) => patchDraft({ enabled: v })} />
           </div>
           <Paragraph type="secondary" style={{ marginBottom: 0, fontSize: 12 }}>
-            到点自动执行一次所述动作；触发与频控由全局调度器每分钟校验并去重（同一时刻同一任务不会重复触发）。
+            请保持应用运行，最小化后任务仍会执行。
           </Paragraph>
         </div>
       </Modal>

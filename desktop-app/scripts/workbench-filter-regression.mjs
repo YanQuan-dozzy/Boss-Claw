@@ -69,6 +69,7 @@ try {
   ok('命中 HR 姓名', M.matchesQuery(job(), M.parseQuery('李文')));
   ok('命中地点', M.matchesQuery(job(), M.parseQuery('北京')));
   ok('命中用户备注', M.matchesQuery(job({ userNote: '已投过这家' }), M.parseQuery('已投过')));
+  ok('跨 JD、城市、薪资、福利组合搜索', M.matchesQuery(job({ job: { description: '要求 TypeScript', welfare: ['双休'] } }), M.parseQuery('typescript 北京 30K 双休')));
   ok('多词是 AND：只命中一个词不算', M.matchesQuery(job(), M.parseQuery('字节 上海')) === false);
   ok('多词全命中才算', M.matchesQuery(job(), M.parseQuery('字节 北京')));
 
@@ -93,6 +94,21 @@ try {
   const ids = (arr) => arr.map((p) => p.id).join(',');
   eq('无条件：原样返回（不做任何默认排除）', ids(M.filterJobs(list, {})), 'a,b,c,d');
   eq('平台筛选', ids(M.filterJobs(list, { platform: 'boss' })), 'a,c');
+  const sources = [
+    job({ id: 'old', job: { platform: undefined } }),
+    job({ id: 'site', source: 'extension', job: { platform: undefined } }),
+    job({ id: 'ext', source: 'extension', job: { platform: 'boss' } }),
+  ];
+  eq('扩展来源含跨平台和企业官网', ids(M.filterJobs(sources, { platform: 'extension' })), 'site,ext');
+  const tracked = [
+    { ...sources[1], externalAppliedAt: 1000, externalFollowUp: '2026-12-30', externalHistory: [{ text: '面试作品集' }] },
+    { ...sources[2], externalFollowUp: '2026-12-31' },
+    { ...sources[2], id: 'ignored', status: 'ignored', externalFollowUp: '2026-12-10' },
+  ];
+  eq('仅筛外部已投', ids(M.filterJobs(tracked, { platform: 'extension-applied' })), 'site');
+  eq('到期跟进忽略未来和已忽略岗位', ids(M.filterJobs(tracked, { platform: 'extension-due', calendarDay: '2026-12-30' })), 'site');
+  eq('搜索跟进记录', ids(M.filterJobs(tracked, { query: '面试作品集' })), 'site');
+  eq('无平台的官网岗位不归到 BOSS，历史记录仍按原规则显示', ids(M.filterJobs(sources, { platform: 'boss' })), 'old,ext');
   eq("平台 'all' 等于不限", ids(M.filterJobs(list, { platform: 'all' })), 'a,b,c,d');
   eq('城市筛选（带不带「市」都能命中）', ids(M.filterJobs(list, { city: '北京' })), 'a,c');
   eq('只看星标', ids(M.filterJobs(list, { onlyStarred: true })), 'a,c');

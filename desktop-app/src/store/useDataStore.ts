@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { createSafePersistStorage } from '@/lib/persistSafe';
 import { isQueueFileMode } from '@/lib/bossclaw/queueMode';
+import { isExternalPending, normalizeCapturedUrl } from '@/lib/bossclaw/extensionCapture';
+import { stampTracking } from '@/lib/bossclaw/extensionTracking';
 import type {
   DirectionPlan,
   PendingItem,
@@ -223,12 +225,14 @@ export const useDataStore = create<DataState>()(
           // 再叠加软匹配（sameJobSoft）兜底「真实 URL/jobId 与稳定哈希兜底身份」跨形态重复
           // （智联 span 变体无 jobdetail 锚点且主进程注解未命中 → 弱身份，键与强身份恒不同，
           // 同一岗位一次采到真实链接、一次落到哈希兜底时会被判成两个岗位）。
-          const key = jobUrlKey(item.job);
+          // 企业官网可能只用 query 或 hash 路由区分岗位，扩展入库须与采集箱采用同一归一化规则。
+          const external = isExternalPending(item);
+          const key = external ? normalizeCapturedUrl(item.job.url || '') : jobUrlKey(item.job);
           const jid = String(item.job?.jobId || '')
             .trim()
             .toLowerCase();
           const hit = s.pending.some((p) =>
-            (key && jobUrlKey(p.job) === key) ||
+            (key && (external ? normalizeCapturedUrl(p.job.url || '') : jobUrlKey(p.job)) === key) ||
             (jid && String(p.job?.jobId || '').trim().toLowerCase() === jid) ||
             sameJobSoft(item.job, p.job)
           );
@@ -236,8 +240,15 @@ export const useDataStore = create<DataState>()(
           return { pending: [item, ...s.pending] };
         }),
       updatePending: (id, patch) =>
-        set((s) => ({ pending: s.pending.map((p) => (p.id === id ? { ...p, ...patch } : p)) })),
-      setPending: (items) => set({ pending: items }),
+        set((s) => ({ pending: s.pending.map((p) => (p.id === id ? stampTracking(p, { ...p, ...patch }) : p)) })),
+      setPending: (items) => set((s) => {
+        const existing = new Map(s.pending.filter(isExternalPending).map(p => [p.id, p]));
+        if (!existing.size) return { pending: items };
+        return { pending: items.map(p => {
+          const previous = existing.get(p.id);
+          return previous ? stampTracking(previous, p) : p;
+        }) };
+      }),
       removePending: (id) =>
         set((s) => {
           // 无变化时返回原 state，避免无意义地触发一次整包持久化
@@ -315,6 +326,7 @@ export const useDataStore = create<DataState>()(
         let pendingCount = 0;
         let analyzed = 0;
         for (const p of pending) {
+          if (isExternalPending(p)) continue;
           if (p.status === 'sent') sent += 1;
           else if (p.status === 'skipped') skipped += 1;
           else if (p.status === 'failed') failed += 1;
